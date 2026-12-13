@@ -811,12 +811,14 @@ class QrCameraViewfinder extends StatefulWidget {
     required this.onCodeDetected,
     this.isVerifying = false,
     this.subtitle = 'Align parcel QR code inside the frame',
+    this.onRetryCamera,
   });
 
   final MobileScannerController? controller;
   final ValueChanged<String> onCodeDetected;
   final bool isVerifying;
   final String subtitle;
+  final VoidCallback? onRetryCamera;
 
   @override
   State<QrCameraViewfinder> createState() => _QrCameraViewfinderState();
@@ -849,7 +851,7 @@ class _QrCameraViewfinderState extends State<QrCameraViewfinder> {
     }
   }
 
-  Widget _fallbackView(String message) {
+  Widget _fallbackView(String message, {bool showRetry = false}) {
     return Container(
       padding: const EdgeInsets.all(18),
       color: AppColors.darkSurfaceContainer,
@@ -861,14 +863,27 @@ class _QrCameraViewfinderState extends State<QrCameraViewfinder> {
             width: double.infinity,
             color: AppColors.darkPrimary.withValues(alpha: 0.75),
           ),
-          const SizedBox(height: 16),
-          const Icon(Icons.qr_code_2, size: 52, color: AppColors.darkPrimary),
           const SizedBox(height: 12),
+          const Icon(Icons.qr_code_2, size: 46, color: AppColors.darkPrimary),
+          const SizedBox(height: 10),
           Text(
             message,
             textAlign: TextAlign.center,
+            maxLines: 4,
+            overflow: TextOverflow.ellipsis,
             style: AppTypography.bodySm(color: AppColors.darkOnSurfaceVariant),
           ),
+          if (showRetry && widget.onRetryCamera != null) ...[
+            const SizedBox(height: 10),
+            TextButton.icon(
+              onPressed: widget.onRetryCamera,
+              icon: const Icon(Icons.refresh, size: 16, color: AppColors.darkPrimary),
+              label: Text(
+                'Retry Camera',
+                style: AppTypography.labelMd(color: AppColors.darkPrimary),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -893,9 +908,16 @@ class _QrCameraViewfinderState extends State<QrCameraViewfinder> {
               MobileScanner(
                 controller: widget.controller,
                 onDetect: _handleCapture,
-                errorBuilder: (_, error, __) => _fallbackView(
-                  '${widget.subtitle}\n(${error.errorCode.name} — use manual QR / Tracking ID below)',
-                ),
+                errorBuilder: (_, error, __) {
+                  final details = error.errorDetails?.message;
+                  final info = (details != null && details.isNotEmpty)
+                      ? '${error.errorCode.name}: $details'
+                      : error.errorCode.name;
+                  return _fallbackView(
+                    '${widget.subtitle}\n($info — use manual QR / Tracking ID below)',
+                    showRetry: true,
+                  );
+                },
                 placeholderBuilder: (_, __) => _fallbackView(widget.subtitle),
               )
             else

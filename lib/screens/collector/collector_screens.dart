@@ -903,6 +903,8 @@ class _CollectorQrScannerScreenState extends State<CollectorQrScannerScreen> {
     super.initState();
     if (_cameraSupported) {
       _scannerCtrl = MobileScannerController(
+        facing: CameraFacing.back,
+        formats: const [BarcodeFormat.qrCode],
         detectionSpeed: DetectionSpeed.noDuplicates,
       );
     }
@@ -1000,6 +1002,16 @@ class _CollectorQrScannerScreenState extends State<CollectorQrScannerScreen> {
     });
   }
 
+  Future<void> _restartCamera() async {
+    if (_scannerCtrl == null) return;
+    try {
+      await _scannerCtrl!.stop();
+    } catch (_) {}
+    try {
+      await _scannerCtrl!.start();
+    } catch (_) {}
+  }
+
   Future<void> _toggleTorch() async {
     if (_scannerCtrl != null) {
       try {
@@ -1072,6 +1084,7 @@ class _CollectorQrScannerScreenState extends State<CollectorQrScannerScreen> {
                         controller: _scannerCtrl,
                         isVerifying: _verifying,
                         onCodeDetected: _verifyQrCode,
+                        onRetryCamera: _restartCamera,
                       ),
                       const SizedBox(height: 14),
                       StitchCard(
