@@ -18,12 +18,13 @@ if not raw_url:
     sqlite_path = os.path.join(_BACKEND_DIR, "peramman.db").replace("\\", "/")
     raw_url = f"sqlite:///{sqlite_path}"
 
-# Normalize legacy postgres:// URLs (Render, Railway, Heroku, Supabase) for SQLAlchemy 2.0
-DATABASE_URL = (
-    "postgresql://" + raw_url[len("postgres://") :]
-    if raw_url.startswith("postgres://")
-    else raw_url
-)
+# Normalize postgres:// / postgresql:// URLs to explicitly use installed psycopg2 driver (SQLAlchemy 2.0/2.1+)
+if raw_url.startswith("postgres://"):
+    DATABASE_URL = "postgresql+psycopg2://" + raw_url[len("postgres://") :]
+elif raw_url.startswith("postgresql://"):
+    DATABASE_URL = "postgresql+psycopg2://" + raw_url[len("postgresql://") :]
+else:
+    DATABASE_URL = raw_url
 
 _engine_kwargs: dict = {"pool_pre_ping": True, "future": True}
 if DATABASE_URL.startswith("sqlite"):

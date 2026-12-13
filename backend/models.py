@@ -1,5 +1,19 @@
-from datetime import datetime, timezone
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, Numeric, Text
+from datetime import date, datetime, time, timezone
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    SmallInteger,
+    String,
+    Text,
+    Time,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import relationship
 
 from database import Base
@@ -9,188 +23,285 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class Branch(Base):
-    __tablename__ = "branches"
+class Role(Base):
+    __tablename__ = "roles"
 
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(Text, nullable=False)
-    code = Column(Text, nullable=False, unique=True, index=True)
-    mobile = Column(Text, nullable=False)
-    email = Column(Text, nullable=False)
-    address = Column(Text, nullable=False)
-    city = Column(Text, nullable=False, default="Sivakasi")
-    pincode = Column(Text, nullable=False, default="626123")
-    hours = Column(Text, nullable=False, default="08:00 AM – 09:00 PM")
-    status = Column(Text, nullable=False, default="Active")
+    id = Column(Integer, primary_key=True)
+    name = Column(String(50), nullable=False, unique=True)
+    is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
-class User(Base):
-    __tablename__ = "users"
+class Office(Base):
+    __tablename__ = "offices"
 
-    id = Column(Integer, primary_key=True, index=True)
-    uid = Column(Text, nullable=False, unique=True)
-    login_id = Column(Text, nullable=False, unique=True, index=True)
-    email = Column(Text, nullable=False, index=True)
-    name = Column(Text, nullable=False)
-    phone = Column(Text, nullable=False, default="")
-    role = Column(Text, nullable=False)  # admin | manager | collector
-    password_hash = Column(Text, nullable=True)
-    branch_id = Column(Integer, ForeignKey("branches.id", ondelete="SET NULL"), nullable=True)
-    manager_id = Column(Integer, nullable=True)
-    status = Column(Text, nullable=False, default="Active")
-    assigned_hq = Column(Text, nullable=True, default="Sivakasi Main Hub")
-    last_login_at = Column(DateTime(timezone=True), default=utcnow, nullable=True)
+    id = Column(Integer, primary_key=True)
+    code = Column(String(20), nullable=False, unique=True)
+    name = Column(String(100), nullable=False)
+    address = Column(String(300), nullable=True)
+    phone = Column(String(20), nullable=False, default="+91 98421 10001")
+    email = Column(String(120), nullable=False, default="office@peramman.com")
+    city = Column(String(80), nullable=False, default="Sivakasi")
+    pincode = Column(String(12), nullable=False, default="626123")
+    operating_hours = Column(String(60), nullable=False, default="08:00 AM - 09:00 PM")
+    is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
-
-
-class Shop(Base):
-    __tablename__ = "shops"
-
-    id = Column(Integer, primary_key=True, index=True)
-    code = Column(Text, nullable=False, unique=True)
-    name = Column(Text, nullable=False)
-    owner_name = Column(Text, nullable=False)
-    phone = Column(Text, nullable=False)
-    address = Column(Text, nullable=False)
-    area = Column(Text, nullable=False, default="Sivakasi")
-    pickup_hours = Column(Text, nullable=False, default="09:00 AM – 08:00 PM")
-    branch_id = Column(Integer, ForeignKey("branches.id", ondelete="SET NULL"), nullable=True)
-    manager_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    verified = Column(Boolean, nullable=False, default=True)
-    status = Column(Text, nullable=False, default="Active")
-    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
 
 class Hub(Base):
     __tablename__ = "hubs"
 
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(Text, nullable=False)
-    city = Column(Text, nullable=False)
-    phone = Column(Text, nullable=False)
-    address = Column(Text, nullable=False)
-    status = Column(Text, nullable=False, default="Active")
-    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
-
-
-class Parcel(Base):
-    __tablename__ = "parcels"
-
-    id = Column(Integer, primary_key=True, index=True)
-    tracking_id = Column(Text, nullable=False, unique=True, index=True)
-    parcel_code = Column(Text, nullable=False, unique=True, index=True)
-    entry_type = Column(Text, nullable=False, default="Office Entry")
-    branch_id = Column(Integer, ForeignKey("branches.id", ondelete="SET NULL"), nullable=True)
-    shop_id = Column(Integer, ForeignKey("shops.id", ondelete="SET NULL"), nullable=True)
-    shop_name = Column(Text, nullable=False)
-    sender_name = Column(Text, nullable=False)
-    sender_mobile = Column(Text, nullable=False, default="")
-    sender_address = Column(Text, nullable=False, default="")
-    receiver_name = Column(Text, nullable=False)
-    receiver_mobile = Column(Text, nullable=False)
-    destination_type = Column(Text, nullable=False, default="Outside Chennai (Select Hub)")
-    hub_id = Column(Integer, ForeignKey("hubs.id", ondelete="SET NULL"), nullable=True)
-    destination_name = Column(Text, nullable=False)
-    destination_address = Column(Text, nullable=False, default="")
-    product_type = Column(Text, nullable=False, default="Crackers Box")
-    description = Column(Text, nullable=False, default="Standard Parcel")
-    category = Column(Text, nullable=False, default="Medium")
-    quantity = Column(Integer, nullable=False, default=1)
-    weight_kg = Column(Numeric(8, 2), nullable=False, default=1.0)
-    length_cm = Column(Integer, nullable=False, default=20)
-    width_cm = Column(Integer, nullable=False, default=20)
-    height_cm = Column(Integer, nullable=False, default=15)
-    rate_per_kg = Column(Integer, nullable=False, default=55)
-    base_charge = Column(Integer, nullable=False, default=0)
-    additional_charge = Column(Integer, nullable=False, default=0)
-    total_charge = Column(Integer, nullable=False, default=0)
-    status = Column(Text, nullable=False, default="Assigned")
-    manager_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    collector_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    qr_ready = Column(Boolean, nullable=False, default=True)
-    qr_token = Column(Text, nullable=True, unique=True, index=True)
-    tracking_url = Column(Text, nullable=True)
+    id = Column(Integer, primary_key=True)
+    name = Column(String(100), nullable=False, unique=True)
+    address = Column(String(300), nullable=True)
+    phone = Column(String(16), nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
-    events = relationship(
-        "ParcelEvent",
-        back_populates="parcel",
-        cascade="all, delete-orphan",
-        order_by="ParcelEvent.created_at",
-    )
 
+class User(Base):
+    __tablename__ = "users"
 
-class ParcelEvent(Base):
-    __tablename__ = "parcel_events"
-
-    id = Column(Integer, primary_key=True, index=True)
-    parcel_id = Column(Integer, ForeignKey("parcels.id", ondelete="CASCADE"), nullable=False, index=True)
-    stage = Column(Text, nullable=False)
-    description = Column(Text, nullable=False)
-    location = Column(Text, nullable=False)
-    actor_name = Column(Text, nullable=False)
-    actor_role = Column(Text, nullable=False)
-    scanned_url = Column(Text, nullable=True)
-    scan_method = Column(Text, nullable=False, default="QR Tracking URL Scan")
+    id = Column(Integer, primary_key=True)
+    role_id = Column(Integer, ForeignKey("roles.id", ondelete="RESTRICT"), nullable=False)
+    office_id = Column(Integer, ForeignKey("offices.id", ondelete="RESTRICT"), nullable=True)
+    manager_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    login_id = Column(String(40), nullable=False, unique=True)
+    email = Column(String(320), nullable=True, unique=True)
+    phone = Column(String(16), nullable=False, unique=True)
+    full_name = Column(String(100), nullable=False)
+    password_hash = Column(String(255), nullable=False)
+    access_scope = Column(String(6), nullable=False, default="OFFICE")
+    is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
-    parcel = relationship("Parcel", back_populates="events")
+    role_obj = relationship("Role", lazy="joined")
+    office = relationship("Office", lazy="joined")
 
-
-class PricingConfig(Base):
-    __tablename__ = "pricing_config"
-
-    id = Column(Integer, primary_key=True, index=True)
-    product_types = Column(Text, nullable=False, default="Crackers Box, Sparklers Carton, Gift Box")
-    small_rate = Column(Integer, nullable=False, default=40)
-    medium_rate = Column(Integer, nullable=False, default=55)
-    large_rate = Column(Integer, nullable=False, default=75)
-    handling_charge = Column(Integer, nullable=False, default=30)
-    max_weight_kg = Column(Integer, nullable=False, default=50)
-    min_charge = Column(Integer, nullable=False, default=50)
-    max_dimensions = Column(Text, nullable=False, default="120 × 90 × 90")
-    updated_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    @property
+    def role(self) -> str:
+        return self.role_obj.name.lower() if self.role_obj else "collector"
 
 
-class MessageConfig(Base):
-    __tablename__ = "message_configs"
+class PasswordResetOtp(Base):
+    __tablename__ = "password_reset_otps"
 
-    id = Column(Integer, primary_key=True, index=True)
-    manager_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
-    template_name = Column(Text, nullable=False, default="Template A")
-    sms_whatsapp_both = Column(Boolean, nullable=False, default=True)
-    trigger_order_placed = Column(Boolean, nullable=False, default=True)
-    trigger_parcel_packed = Column(Boolean, nullable=False, default=True)
-    trigger_dispatched = Column(Boolean, nullable=False, default=True)
-    trigger_in_transit = Column(Boolean, nullable=False, default=True)
-    trigger_reached_destination = Column(Boolean, nullable=False, default=True)
-    trigger_delivered = Column(Boolean, nullable=False, default=True)
-    template_body = Column(Text, nullable=False)
-    updated_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    id = Column(BigInteger, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    channel = Column(String(5), nullable=False)
+    code_hash = Column(String(64), nullable=False)
+    attempts = Column(SmallInteger, nullable=False, default=0)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    used_at = Column(DateTime(timezone=True), nullable=True)
 
 
 class Notification(Base):
     __tablename__ = "notifications"
 
-    id = Column(Integer, primary_key=True, index=True)
-    role = Column(Text, nullable=False, index=True)  # admin | manager | collector
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
-    type = Column(Text, nullable=False, default="parcel")
-    title = Column(Text, nullable=False)
-    body = Column(Text, nullable=False)
-    read = Column(Boolean, nullable=False, default=False)
+    id = Column(BigInteger, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    title = Column(String(120), nullable=False)
+    body = Column(String(400), nullable=True)
+    is_read = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
-class PasswordReset(Base):
-    __tablename__ = "password_resets"
+class SystemSetting(Base):
+    __tablename__ = "system_settings"
 
-    id = Column(Integer, primary_key=True, index=True)
-    identifier = Column(Text, nullable=False, index=True)
-    role = Column(Text, nullable=False)
-    otp_hash = Column(Text, nullable=False)
-    expires_at = Column(DateTime(timezone=True), nullable=False)
-    used = Column(Boolean, nullable=False, default=False)
+    setting_key = Column(String(60), primary_key=True)
+    setting_value = Column(String(500), nullable=False)
+    updated_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class Receiver(Base):
+    __tablename__ = "receivers"
+
+    id = Column(Integer, primary_key=True)
+    full_name = Column(String(100), nullable=False)
+    phone = Column(String(16), nullable=False)
+    address = Column(String(300), nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class CrackersShop(Base):
+    __tablename__ = "crackers_shops"
+
+    id = Column(Integer, primary_key=True)
+    shop_code = Column(String(20), nullable=False, unique=True)
+    office_id = Column(Integer, ForeignKey("offices.id", ondelete="RESTRICT"), nullable=False)
+    manager_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    name = Column(String(100), nullable=False)
+    owner_name = Column(String(100), nullable=True)
+    phone = Column(String(16), nullable=True)
+    address = Column(String(300), nullable=True)
+    pickup_from = Column(Time, nullable=True)
+    pickup_to = Column(Time, nullable=True)
+    verification_status = Column(String(8), nullable=False, default="PENDING")
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class ParcelCategory(Base):
+    __tablename__ = "parcel_categories"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(20), nullable=False, unique=True)
+    max_length_cm = Column(Numeric(7, 2), nullable=True)
+    max_width_cm = Column(Numeric(7, 2), nullable=True)
+    max_height_cm = Column(Numeric(7, 2), nullable=True)
+    max_weight_kg = Column(Numeric(8, 3), nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+
+
+class ProductType(Base):
+    __tablename__ = "product_types"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(60), nullable=False, unique=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+
+
+class PricingConfig(Base):
+    __tablename__ = "pricing_configs"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(100), nullable=False)
+    effective_from = Column(Date, nullable=False, default=date.today)
+    effective_to = Column(Date, nullable=True)
+    volumetric_divisor = Column(Numeric(8, 2), nullable=True)
+    rounding_mode = Column(String(7), nullable=False, default="NEAREST")
+    rounding_step = Column(Numeric(6, 2), nullable=False, default=1)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class RateSlab(Base):
+    __tablename__ = "rate_slabs"
+
+    id = Column(Integer, primary_key=True)
+    pricing_config_id = Column(Integer, ForeignKey("pricing_configs.id", ondelete="RESTRICT"), nullable=False)
+    category_id = Column(Integer, ForeignKey("parcel_categories.id", ondelete="RESTRICT"), nullable=True)
+    min_distance_km = Column(Numeric(8, 2), nullable=False, default=0)
+    max_distance_km = Column(Numeric(8, 2), nullable=True)
+    min_weight_kg = Column(Numeric(8, 3), nullable=False, default=0)
+    max_weight_kg = Column(Numeric(8, 3), nullable=True)
+    base_charge = Column(Numeric(10, 2), nullable=False, default=0)
+    per_kg = Column(Numeric(10, 4), nullable=False, default=0)
+    per_km = Column(Numeric(10, 4), nullable=False, default=0)
+    per_kg_km = Column(Numeric(10, 6), nullable=False, default=0)
+    minimum_charge = Column(Numeric(10, 2), nullable=False, default=0)
+
+
+class ParcelStatus(Base):
+    __tablename__ = "parcel_statuses"
+
+    id = Column(Integer, primary_key=True)
+    code = Column(String(30), nullable=False, unique=True)
+    label = Column(String(60), nullable=False)
+    sort_order = Column(Integer, nullable=False, default=0)
+    is_final = Column(Boolean, nullable=False, default=False)
+    is_active = Column(Boolean, nullable=False, default=True)
+
+
+class StatusTransition(Base):
+    __tablename__ = "status_transitions"
+
+    from_status_id = Column(Integer, ForeignKey("parcel_statuses.id", ondelete="RESTRICT"), primary_key=True)
+    to_status_id = Column(Integer, ForeignKey("parcel_statuses.id", ondelete="RESTRICT"), primary_key=True)
+    applies_to = Column(String(4), nullable=False, default="ANY")
+
+
+class OfficeTrackingCounter(Base):
+    __tablename__ = "office_tracking_counters"
+
+    office_id = Column(Integer, ForeignKey("offices.id", ondelete="RESTRICT"), primary_key=True)
+    last_number = Column(BigInteger, nullable=False, default=0)
+
+
+class Parcel(Base):
+    __tablename__ = "parcels"
+
+    id = Column(BigInteger, primary_key=True)
+    tracking_id = Column(String(24), nullable=False, unique=True)
+    qr_code = Column(UUID(as_uuid=False), nullable=False, unique=True)
+    office_id = Column(Integer, ForeignKey("offices.id", ondelete="RESTRICT"), nullable=False)
+    entry_type = Column(String(12), nullable=False)
+    destination_type = Column(String(4), nullable=False)
+    booked_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    crackers_shop_id = Column(Integer, ForeignKey("crackers_shops.id", ondelete="RESTRICT"), nullable=True)
+    hub_id = Column(Integer, ForeignKey("hubs.id", ondelete="RESTRICT"), nullable=True)
+    receiver_id = Column(Integer, ForeignKey("receivers.id", ondelete="RESTRICT"), nullable=True)
+    product_type_id = Column(Integer, ForeignKey("product_types.id", ondelete="RESTRICT"), nullable=False)
+    category_id = Column(Integer, ForeignKey("parcel_categories.id", ondelete="RESTRICT"), nullable=False)
+    pricing_config_id = Column(Integer, ForeignKey("pricing_configs.id", ondelete="RESTRICT"), nullable=False)
+    rate_slab_id = Column(Integer, ForeignKey("rate_slabs.id", ondelete="RESTRICT"), nullable=False)
+    current_status_id = Column(Integer, ForeignKey("parcel_statuses.id", ondelete="RESTRICT"), nullable=False)
+    assigned_collector_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    cancelled_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    sender_name = Column(String(100), nullable=False)
+    sender_phone = Column(String(16), nullable=False)
+    receiver_name = Column(String(100), nullable=False)
+    receiver_phone = Column(String(16), nullable=False)
+    delivery_address = Column(String(300), nullable=True)
+    description = Column(String(300), nullable=True)
+    quantity = Column(SmallInteger, nullable=False, default=1)
+    length_cm = Column(Numeric(7, 2), nullable=False)
+    width_cm = Column(Numeric(7, 2), nullable=False)
+    height_cm = Column(Numeric(7, 2), nullable=False)
+    weight_kg = Column(Numeric(8, 3), nullable=False)
+    distance_km = Column(Numeric(8, 2), nullable=False, default=0)
+    chargeable_weight_kg = Column(Numeric(8, 3), nullable=False)
+    booked_charge = Column(Numeric(10, 2), nullable=False)
+    additional_charge = Column(Numeric(10, 2), nullable=False, default=0)
+    price_breakdown = Column(JSONB, nullable=False)
+    assigned_at = Column(DateTime(timezone=True), nullable=True)
+    cancelled_at = Column(DateTime(timezone=True), nullable=True)
+    cancel_reason = Column(String(200), nullable=True)
+    booked_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    status_obj = relationship("ParcelStatus", lazy="joined")
+    category_obj = relationship("ParcelCategory", lazy="joined")
+    product_type_obj = relationship("ProductType", lazy="joined")
+    history = relationship(
+        "ParcelStatusHistory",
+        back_populates="parcel",
+        order_by="ParcelStatusHistory.changed_at",
+    )
+
+
+class ParcelStatusHistory(Base):
+    __tablename__ = "parcel_status_history"
+
+    id = Column(BigInteger, primary_key=True)
+    parcel_id = Column(BigInteger, ForeignKey("parcels.id", ondelete="RESTRICT"), nullable=False)
+    status_id = Column(Integer, ForeignKey("parcel_statuses.id", ondelete="RESTRICT"), nullable=False)
+    changed_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    location_text = Column(String(120), nullable=True)
+    scanned_by_qr = Column(Boolean, nullable=False, default=False)
+    remarks = Column(String(300), nullable=True)
+    changed_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    parcel = relationship("Parcel", back_populates="history")
+    status_obj = relationship("ParcelStatus", lazy="joined")
+
+
+class MessageTemplate(Base):
+    __tablename__ = "message_templates"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(60), nullable=False, unique=True)
+    status_id = Column(Integer, ForeignKey("parcel_statuses.id", ondelete="RESTRICT"), nullable=False)
+    channel = Column(String(8), nullable=False)
+    body = Column(String(600), nullable=False)
+    include_tracking_id = Column(Boolean, nullable=False, default=False)
+    is_active = Column(Boolean, nullable=False, default=True)

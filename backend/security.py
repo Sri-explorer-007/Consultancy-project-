@@ -26,14 +26,28 @@ def _get_session_secret() -> bytes:
 
 
 def hash_password(password: str) -> str:
-    salt = secrets.token_hex(16)
-    derived = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt.encode("utf-8"), PBKDF2_ITERATIONS, dklen=64
-    )
-    return f"pbkdf2:{salt}:{derived.hex()}"
+    try:
+        import bcrypt
+
+        return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=12)).decode("utf-8")
+    except ImportError:
+        salt = secrets.token_hex(16)
+        derived = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), salt.encode("utf-8"), PBKDF2_ITERATIONS, dklen=64
+        )
+        return f"pbkdf2:{salt}:{derived.hex()}"
 
 
 def verify_password(password: str, stored_hash: str) -> bool:
+    if not stored_hash:
+        return False
+    if stored_hash.startswith(("$2b$", "$2a$", "$2y$")):
+        try:
+            import bcrypt
+
+            return bcrypt.checkpw(password.encode("utf-8"), stored_hash.encode("utf-8"))
+        except Exception:
+            return False
     parts = stored_hash.split(":")
     if len(parts) == 3:
         algo, salt, expected_hex = parts
@@ -77,11 +91,12 @@ def hash_otp(otp: str) -> str:
     return hmac.new(_get_session_secret(), otp.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def sign_session_token(user: User) -> str:
+def sign_session_token(user: User, role_name: str | None = None) -> str:
+    resolved_role = (role_name or (user.role_obj.name if getattr(user, "role_obj", None) else "collector")).lower()
     payload = {
         "userId": user.id,
-        "uid": user.uid,
-        "role": user.role,
+        "uid": f"u_{user.id}",
+        "role": resolved_role,
         "loginId": user.login_id,
         "exp": int(time.time()) + TOKEN_TTL_SECONDS,
     }
@@ -114,7 +129,7 @@ def resolve_user_from_token(token: str, db: Session) -> User | None:
     if not payload or not isinstance(payload.get("userId"), int):
         return None
     user = db.query(User).filter(User.id == payload["userId"]).first()
-    if not user or user.status != "Active":
+    if not user or not user.is_active:
         return None
     return user
 
@@ -133,8 +148,11 @@ def get_current_user(
 
 
 def require_roles(*allowed_roles: str) -> Callable:
+    allowed = {r.lower() for r in allowed_roles}
+
     def _dep(user: User = Depends(get_current_user)) -> User:
-        if user.role not in allowed_roles:
+        role_name = user.role_obj.name.lower() if getattr(user, "role_obj", None) else ""
+        if role_name not in allowed:
             raise HTTPException(status_code=403, detail="Forbidden: Insufficient role permissions.")
         return user
 

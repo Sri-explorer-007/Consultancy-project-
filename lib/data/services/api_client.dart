@@ -1,16 +1,31 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:http/http.dart' as http;
 
 /// REST API client for the shared Peramman Parcel Service backend.
 /// Configure baseUrl at build time via:
 ///   flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8080
 class ApiClient {
-  ApiClient({String? baseUrl})
-      : baseUrl = baseUrl ??
-            const String.fromEnvironment(
-              'API_BASE_URL',
-              defaultValue: 'http://10.0.2.2:8080',
-            );
+  ApiClient({String? baseUrl}) : baseUrl = baseUrl ?? _resolveDefaultBaseUrl();
+
+  static String _resolveDefaultBaseUrl() {
+    const defined = String.fromEnvironment('API_BASE_URL');
+    if (defined.isNotEmpty) return defined;
+    if (kIsWeb) {
+      final origin = Uri.base.origin;
+      final port = Uri.base.port;
+      if (origin.startsWith('http') &&
+          (port == 8085 || port == 8000 || port == 8080 || port == 80 || port == 443 || !Uri.base.hasPort)) {
+        return origin;
+      }
+      return 'http://127.0.0.1:8085';
+    }
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return 'http://10.0.2.2:8085';
+    }
+    return 'http://127.0.0.1:8085';
+  }
 
   final String baseUrl;
   String? _token;

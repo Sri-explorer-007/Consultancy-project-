@@ -18,37 +18,78 @@ class AdminUserManagementScreen extends StatefulWidget {
 class _AdminUserManagementScreenState extends State<AdminUserManagementScreen> {
   bool _showCreateForm = false;
   bool _showToast = false;
+  bool _isErrorToast = false;
+  String _toastMsg = '';
+  bool _saving = false;
   String _search = '';
   final _nameCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+  final _loginCtrl = TextEditingController();
+  final _pwdCtrl = TextEditingController();
   String? _selectedBranchId;
-  String _selectedShop = 'Sri Murugan Crackers';
+  String _selectedShop = '';
 
   @override
   void dispose() {
     _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    _loginCtrl.dispose();
+    _pwdCtrl.dispose();
     super.dispose();
   }
 
-  void _addManager() {
-    if (_nameCtrl.text.trim().isEmpty) return;
+  Future<void> _addManager() async {
+    if (_saving) return;
+    final cleanName = _nameCtrl.text.trim();
+    final cleanPhone = _phoneCtrl.text.trim();
+    final cleanLogin = _loginCtrl.text.trim();
+    final cleanPwd = _pwdCtrl.text;
+    if (cleanName.isEmpty || cleanPhone.isEmpty || cleanLogin.length < 3 || cleanPwd.length < 8) {
+      setState(() {
+        _showToast = true;
+        _isErrorToast = true;
+        _toastMsg = 'Enter Name, +91 Phone, Login ID (min 3), and Password (min 8 chars).';
+      });
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _showToast = false;
+    });
     final state = context.read<AppState>();
     final branchId = _selectedBranchId ?? state.branches.first.id;
-    final cleanName = _nameCtrl.text.trim();
-    final loginSlug =
-        cleanName.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
-    state.saveManager(
-      name: cleanName,
-      phone: '+91 98422 55199',
-      loginId: 'M0${state.managers.length + 1}_$loginSlug',
-      password: 'Peramman@123',
-      branchId: branchId,
-      assignedShopName: _selectedShop,
-    );
-    _nameCtrl.clear();
-    setState(() {
-      _showCreateForm = false;
-      _showToast = true;
-    });
+    try {
+      final saved = await state.saveManagerAsync(
+        name: cleanName,
+        phone: cleanPhone,
+        loginId: cleanLogin,
+        password: cleanPwd,
+        branchId: branchId,
+        assignedShopName: _selectedShop.isNotEmpty
+            ? _selectedShop
+            : (state.shops.isNotEmpty ? state.shops.first.name : null),
+      );
+      if (!mounted) return;
+      _nameCtrl.clear();
+      _phoneCtrl.clear();
+      _loginCtrl.clear();
+      _pwdCtrl.clear();
+      setState(() {
+        _saving = false;
+        _showCreateForm = false;
+        _showToast = true;
+        _isErrorToast = false;
+        _toastMsg = 'Manager "${saved.loginId}" saved to PostgreSQL.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _showToast = true;
+        _isErrorToast = true;
+        _toastMsg = e.toString();
+      });
+    }
   }
 
   @override
@@ -99,6 +140,34 @@ class _AdminUserManagementScreenState extends State<AdminUserManagementScreen> {
                                 hintText: 'Full Name (e.g. Prakash V.)'),
                           ),
                           const SizedBox(height: 10),
+                          TextField(
+                            controller: _phoneCtrl,
+                            keyboardType: TextInputType.phone,
+                            decoration: const InputDecoration(
+                                hintText: 'Mobile (+91 98422 55199)'),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _loginCtrl,
+                                  decoration: const InputDecoration(
+                                      hintText: 'Login ID (e.g. M07_ravi)'),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: TextField(
+                                  controller: _pwdCtrl,
+                                  obscureText: true,
+                                  decoration: const InputDecoration(
+                                      hintText: 'Password (min 8 chars)'),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
                           Row(
                             children: [
                               Expanded(
@@ -121,7 +190,9 @@ class _AdminUserManagementScreenState extends State<AdminUserManagementScreen> {
                               const SizedBox(width: 10),
                               Expanded(
                                 child: DropdownButtonFormField<String>(
-                                  initialValue: _selectedShop,
+                                  initialValue: state.shops.any((s) => s.name == _selectedShop)
+                                      ? _selectedShop
+                                      : (state.shops.isNotEmpty ? state.shops.first.name : null),
                                   isExpanded: true,
                                   items: state.shops
                                       .map((s) => DropdownMenuItem(
@@ -132,21 +203,25 @@ class _AdminUserManagementScreenState extends State<AdminUserManagementScreen> {
                                           ))
                                       .toList(),
                                   onChanged: (v) => setState(() =>
-                                      _selectedShop =
-                                          v ?? 'Sri Murugan Crackers'),
+                                      _selectedShop = v ?? ''),
                                 ),
                               ),
                             ],
                           ),
                           const SizedBox(height: 12),
                           PrimaryButton(
-                            label: 'Save Manager & Assign Shop',
-                            onPressed: _addManager,
+                            label: _saving ? 'Saving...' : 'Save Manager',
+                            isLoading: _saving,
+                            onPressed: _saving ? null : _addManager,
                           ),
                         ],
                       ),
                     ),
                     const SizedBox(height: 14),
+                  ],
+                  if (_showToast) ...[
+                    InlineBanner(message: _toastMsg, isError: _isErrorToast),
+                    const SizedBox(height: 12),
                   ],
                   TextField(
                     onChanged: (v) => setState(() => _search = v),
@@ -466,6 +541,7 @@ class _AdminAddEditManagerScreenState extends State<AdminAddEditManagerScreen> {
   String? _editingUserId;
   String? _toast;
   bool _isErrorToast = false;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -478,16 +554,15 @@ class _AdminAddEditManagerScreenState extends State<AdminAddEditManagerScreen> {
             .firstWhere((m) => m?.id == _editingUserId, orElse: () => null)
         : null;
 
-    _nameCtrl = TextEditingController(text: existing?.name ?? 'Karthik R.');
-    _phoneCtrl =
-        TextEditingController(text: existing?.phone ?? '+91 98422 55102');
-    _loginCtrl =
-        TextEditingController(text: existing?.loginId ?? 'M01_karthik');
-    _pwdCtrl = TextEditingController(text: '••••••••');
+    _nameCtrl = TextEditingController(text: existing?.name ?? '');
+    _phoneCtrl = TextEditingController(text: existing?.phone ?? '');
+    _loginCtrl = TextEditingController(text: existing?.loginId ?? '');
+    _pwdCtrl = TextEditingController(text: existing != null ? '••••••••' : '');
     _branchId = existing?.branchId ??
         (widget.args?['branchId'] as String?) ??
         state.branches.first.id;
-    _shopName = existing?.assignedShopName ?? state.shops.first.name;
+    _shopName = existing?.assignedShopName ??
+        (state.shops.isNotEmpty ? state.shops.first.name : '');
     _status = existing?.status ?? 'Active';
   }
 
@@ -500,23 +575,55 @@ class _AdminAddEditManagerScreenState extends State<AdminAddEditManagerScreen> {
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    final state = context.read<AppState>();
-    final saved = state.saveManager(
-      id: _editingUserId,
-      name: _nameCtrl.text,
-      phone: _phoneCtrl.text,
-      loginId: _loginCtrl.text,
-      password: _pwdCtrl.text,
-      branchId: _branchId,
-      assignedShopName: _shopName,
-      status: _status,
-    );
+    final pwd = _pwdCtrl.text;
+    if (_editingUserId == null && pwd.length < 8) {
+      setState(() {
+        _toast = 'Password must be at least 8 characters.';
+        _isErrorToast = true;
+      });
+      return;
+    }
+    if (_editingUserId != null && pwd != '••••••••' && pwd.isNotEmpty && pwd.length < 8) {
+      setState(() {
+        _toast = 'New password must be at least 8 characters.';
+        _isErrorToast = true;
+      });
+      return;
+    }
     setState(() {
-      _toast = 'Manager saved and assigned to ${saved.branchName}.';
-      _isErrorToast = false;
+      _saving = true;
+      _toast = null;
     });
+    final state = context.read<AppState>();
+    try {
+      final saved = await state.saveManagerAsync(
+        id: _editingUserId,
+        name: _nameCtrl.text,
+        phone: _phoneCtrl.text,
+        loginId: _loginCtrl.text,
+        password: pwd,
+        branchId: _branchId,
+        assignedShopName: _shopName.isNotEmpty ? _shopName : null,
+        status: _status,
+      );
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _editingUserId ??= saved.id;
+        _toast = 'Manager "${saved.loginId}" saved to database (${saved.branchName ?? 'Office'}).';
+        _isErrorToast = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _toast = e.toString();
+        _isErrorToast = true;
+      });
+    }
   }
 
   void _delete() {
@@ -676,7 +783,11 @@ class _AdminAddEditManagerScreenState extends State<AdminAddEditManagerScreen> {
                         InlineBanner(message: _toast!, isError: _isErrorToast),
                       ],
                       const SizedBox(height: 16),
-                      PrimaryButton(label: 'Save Manager', onPressed: _save),
+                      PrimaryButton(
+                        label: _saving ? 'Saving...' : 'Save Manager',
+                        isLoading: _saving,
+                        onPressed: _saving ? null : _save,
+                      ),
                       const SizedBox(height: 10),
                       SizedBox(
                         width: double.infinity,
@@ -894,6 +1005,7 @@ class _AdminAddEditCollectorScreenState
   String? _editingId;
   String? _toast;
   bool _isErrorToast = false;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -906,11 +1018,10 @@ class _AdminAddEditCollectorScreenState
             .firstWhere((c) => c?.id == _editingId, orElse: () => null)
         : null;
 
-    _nameCtrl = TextEditingController(text: existing?.name ?? 'Aravind S.');
-    _phoneCtrl =
-        TextEditingController(text: existing?.phone ?? '+91 98421 77650');
-    _loginCtrl = TextEditingController(text: existing?.loginId ?? 'COL-M01-04');
-    _pwdCtrl = TextEditingController(text: '••••••••');
+    _nameCtrl = TextEditingController(text: existing?.name ?? '');
+    _phoneCtrl = TextEditingController(text: existing?.phone ?? '');
+    _loginCtrl = TextEditingController(text: existing?.loginId ?? '');
+    _pwdCtrl = TextEditingController(text: existing != null ? '••••••••' : '');
     _branchId = existing?.branchId ??
         (widget.args?['branchId'] as String?) ??
         state.branches.first.id;
@@ -930,23 +1041,55 @@ class _AdminAddEditCollectorScreenState
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    final state = context.read<AppState>();
-    final saved = state.saveCollector(
-      id: _editingId,
-      name: _nameCtrl.text,
-      phone: _phoneCtrl.text,
-      loginId: _loginCtrl.text,
-      password: _pwdCtrl.text,
-      branchId: _branchId,
-      parentManagerId: _managerId,
-      status: _status,
-    );
+    final pwd = _pwdCtrl.text;
+    if (_editingId == null && pwd.length < 8) {
+      setState(() {
+        _toast = 'Password must be at least 8 characters.';
+        _isErrorToast = true;
+      });
+      return;
+    }
+    if (_editingId != null && pwd != '••••••••' && pwd.isNotEmpty && pwd.length < 8) {
+      setState(() {
+        _toast = 'New password must be at least 8 characters.';
+        _isErrorToast = true;
+      });
+      return;
+    }
     setState(() {
-      _toast = 'Collector assigned to ${saved.parentManagerName}.';
-      _isErrorToast = false;
+      _saving = true;
+      _toast = null;
     });
+    final state = context.read<AppState>();
+    try {
+      final saved = await state.saveCollectorAsync(
+        id: _editingId,
+        name: _nameCtrl.text,
+        phone: _phoneCtrl.text,
+        loginId: _loginCtrl.text,
+        password: pwd,
+        branchId: _branchId,
+        parentManagerId: _managerId,
+        status: _status,
+      );
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _editingId ??= saved.id;
+        _toast = 'Collector "${saved.loginId}" saved to database (${saved.parentManagerName ?? 'Manager'}).';
+        _isErrorToast = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _toast = e.toString();
+        _isErrorToast = true;
+      });
+    }
   }
 
   void _delete() {
@@ -1117,7 +1260,11 @@ class _AdminAddEditCollectorScreenState
                         InlineBanner(message: _toast!, isError: _isErrorToast),
                       ],
                       const SizedBox(height: 16),
-                      PrimaryButton(label: 'Save Collector', onPressed: _save),
+                      PrimaryButton(
+                        label: _saving ? 'Saving...' : 'Save Collector',
+                        isLoading: _saving,
+                        onPressed: _saving ? null : _save,
+                      ),
                       const SizedBox(height: 10),
                       SizedBox(
                         width: double.infinity,

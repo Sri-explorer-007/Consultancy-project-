@@ -706,17 +706,17 @@ class BranchSetupWizardDraft {
   String branchPin = '641012';
   String? createdBranchId;
 
-  String managerName = 'Rajesh K.';
-  String managerPhone = '+91 98422 66104';
-  String managerLogin = 'M04_rajesh';
-  String managerPassword = '••••••••';
+  String managerName = '';
+  String managerPhone = '';
+  String managerLogin = '';
+  String managerPassword = '';
   String managerStatus = 'Active';
   String? createdManagerId;
 
-  String collectorName = 'Dinesh P.';
-  String collectorPhone = '+91 98421 90123';
-  String collectorLogin = 'COL-CBE-01';
-  String collectorPassword = '••••••••';
+  String collectorName = '';
+  String collectorPhone = '';
+  String collectorLogin = '';
+  String collectorPassword = '';
   String collectorStatus = 'Active';
   String? createdCollectorId;
 }

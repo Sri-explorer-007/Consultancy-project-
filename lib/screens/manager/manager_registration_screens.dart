@@ -1272,10 +1272,29 @@ class ManagerConfirmParcelScreen extends StatefulWidget {
 class _ManagerConfirmParcelScreenState
     extends State<ManagerConfirmParcelScreen> {
   ParcelModel? _placed;
+  bool _placing = false;
+  String? _placeError;
 
-  void _placeOrder() {
-    final p = context.read<AppState>().placeOrderFromDraft();
-    setState(() => _placed = p);
+  Future<void> _placeOrder() async {
+    if (_placing) return;
+    setState(() {
+      _placing = true;
+      _placeError = null;
+    });
+    try {
+      final p = await context.read<AppState>().placeOrderFromDraftAsync();
+      if (!mounted) return;
+      setState(() {
+        _placed = p;
+        _placing = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _placing = false;
+        _placeError = e.toString();
+      });
+    }
   }
 
   @override
@@ -1362,11 +1381,27 @@ class _ManagerConfirmParcelScreenState
                         ],
                       ),
                     ),
+                    if (_placeError != null) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.errorContainer,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          _placeError!,
+                          style: AppTypography.bodySm(
+                              color: AppColors.onErrorContainer),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     PrimaryButton(
-                      label: 'PLACE ORDER',
+                      label: _placing ? 'PLACING ORDER...' : 'PLACE ORDER',
                       icon: Icons.qr_code_2,
-                      onPressed: _placeOrder,
+                      isLoading: _placing,
+                      onPressed: _placing ? null : _placeOrder,
                     ),
                     const SizedBox(height: 10),
                     OutlinedButton(

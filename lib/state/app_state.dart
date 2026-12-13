@@ -560,6 +560,49 @@ class AppState extends ChangeNotifier {
     return created;
   }
 
+  Future<BranchModel> addBranchAsync({
+    required String name,
+    required String code,
+    required String status,
+    required String phone,
+    required String email,
+    required String address,
+    required String city,
+    required String pincode,
+  }) async {
+    if (!_backendConnected) {
+      return addBranch(
+        name: name,
+        code: code,
+        status: status,
+        phone: phone,
+        email: email,
+        address: address,
+        city: city,
+        pincode: pincode,
+      );
+    }
+    await _mutationQueue;
+    final draft = BranchModel(
+      id: 'b_tmp_${DateTime.now().millisecondsSinceEpoch}',
+      name: name.trim(),
+      code: code.trim().toUpperCase(),
+      status: status,
+      phone: phone.trim(),
+      email: email.trim(),
+      address: address.trim(),
+      city: city.trim(),
+      pincode: pincode.trim(),
+    );
+    final server = await repository.createBranch(draft);
+    final saved = server ?? draft;
+    _branches.removeWhere((b) => b.id == saved.id);
+    _branches.insert(0, saved);
+    _selectedBranchId = saved.id;
+    notifyListeners();
+    return saved;
+  }
+
   void toggleBranchStatus(String branchId) {
     final idx = _branches.indexWhere((b) => b.id == branchId);
     if (idx == -1) return;
@@ -785,6 +828,82 @@ class AppState extends ChangeNotifier {
     return created;
   }
 
+  Future<AppUser> saveManagerAsync({
+    String? id,
+    required String name,
+    required String phone,
+    required String loginId,
+    required String password,
+    required String branchId,
+    String? assignedShopName,
+    String status = 'Active',
+  }) async {
+    if (!_backendConnected) {
+      return saveManager(
+        id: id,
+        name: name,
+        phone: phone,
+        loginId: loginId,
+        password: password,
+        branchId: branchId,
+        assignedShopName: assignedShopName,
+        status: status,
+      );
+    }
+    await _mutationQueue;
+    final resolvedBranchId = _resolveId(branchId);
+    final branch = _branches.firstWhere(
+      (b) => b.id == resolvedBranchId,
+      orElse: () => _branches.first,
+    );
+    final cleanLogin = loginId.trim();
+    final draftUser = AppUser(
+      id: id ?? 'u_tmp_${DateTime.now().millisecondsSinceEpoch}',
+      name: name.trim(),
+      role: UserRole.manager,
+      loginId: cleanLogin,
+      email: '${cleanLogin.toLowerCase()}@peramman.com',
+      phone: phone.trim(),
+      branchId: branch.id,
+      branchName: branch.name,
+      branchCode: branch.code,
+      assignedShopName: assignedShopName,
+      status: status,
+      password: password,
+    );
+
+    if (id != null) {
+      final uid = _resolveIntId(id);
+      if (uid != null) {
+        final server = await repository.updateUser(
+          uid,
+          draftUser,
+          branchId: _resolveIntId(branch.id),
+        );
+        final saved = server ?? draftUser;
+        final idx = _users.indexWhere((u) => u.id == id);
+        if (idx != -1) {
+          _users[idx] = saved;
+        } else {
+          _users.insert(0, saved);
+        }
+        notifyListeners();
+        return saved;
+      }
+    }
+
+    final server = await repository.createUser(
+      draftUser,
+      branchId: _resolveIntId(branch.id),
+    );
+    final saved = server ?? draftUser;
+    _users.removeWhere((u) => u.id == saved.id);
+    _users.insert(0, saved);
+    _selectedManagerId = saved.id;
+    notifyListeners();
+    return saved;
+  }
+
   AppUser saveCollector({
     String? id,
     required String name,
@@ -871,6 +990,90 @@ class AppState extends ChangeNotifier {
       notifyListeners();
     });
     return created;
+  }
+
+  Future<AppUser> saveCollectorAsync({
+    String? id,
+    required String name,
+    required String phone,
+    required String loginId,
+    required String password,
+    required String branchId,
+    required String parentManagerId,
+    String status = 'Active',
+  }) async {
+    if (!_backendConnected) {
+      return saveCollector(
+        id: id,
+        name: name,
+        phone: phone,
+        loginId: loginId,
+        password: password,
+        branchId: branchId,
+        parentManagerId: parentManagerId,
+        status: status,
+      );
+    }
+    await _mutationQueue;
+    final resolvedBranchId = _resolveId(branchId);
+    final branch = _branches.firstWhere(
+      (b) => b.id == resolvedBranchId,
+      orElse: () => _branches.first,
+    );
+    final resolvedMgrId = _resolveId(parentManagerId);
+    final mgr = managers.firstWhere(
+      (m) => m.id == resolvedMgrId,
+      orElse: () => managers.first,
+    );
+    final cleanLogin = loginId.trim();
+    final draftUser = AppUser(
+      id: id ?? 'u_tmp_${DateTime.now().millisecondsSinceEpoch}',
+      name: name.trim(),
+      role: UserRole.collector,
+      loginId: cleanLogin,
+      email: '${cleanLogin.toLowerCase()}@peramman.com',
+      phone: phone.trim(),
+      branchId: branch.id,
+      branchName: branch.name,
+      branchCode: branch.code,
+      parentManagerId: mgr.id,
+      parentManagerName: mgr.name,
+      status: status,
+      password: password,
+    );
+
+    if (id != null) {
+      final uid = _resolveIntId(id);
+      if (uid != null) {
+        final server = await repository.updateUser(
+          uid,
+          draftUser,
+          branchId: _resolveIntId(branch.id),
+          parentManagerId: _resolveIntId(mgr.id),
+        );
+        final saved = server ?? draftUser;
+        final idx = _users.indexWhere((u) => u.id == id);
+        if (idx != -1) {
+          _users[idx] = saved;
+        } else {
+          _users.insert(0, saved);
+        }
+        notifyListeners();
+        return saved;
+      }
+    }
+
+    final server = await repository.createUser(
+      draftUser,
+      branchId: _resolveIntId(branch.id),
+      parentManagerId: _resolveIntId(mgr.id),
+    );
+    final saved = server ?? draftUser;
+    _users.removeWhere((u) => u.id == saved.id);
+    _users.insert(0, saved);
+    _selectedCollectorId = saved.id;
+    notifyListeners();
+    return saved;
   }
 
   void toggleUserStatus(String userId) {
@@ -1232,6 +1435,81 @@ class AppState extends ChangeNotifier {
       notifyListeners();
     });
     return created;
+  }
+
+  Future<ParcelModel> placeOrderFromDraftAsync() async {
+    if (!_backendConnected) {
+      return placeOrderFromDraft();
+    }
+    await _mutationQueue;
+    final draftSnap = parcelDraft;
+    final matchingHub = _hubs.cast<HubModel?>().firstWhere(
+          (h) => h?.name == draftSnap.destinationName,
+          orElse: () => null,
+        );
+    final server = await repository.createParcel({
+      'entryType': draftSnap.entryType,
+      'branchId': _resolveIntId(draftSnap.branchId),
+      'shopId': _resolveIntId(draftSnap.shopId),
+      'sourceName': draftSnap.sourceName,
+      'senderName': draftSnap.senderName,
+      'senderMobile': draftSnap.senderMobile,
+      'senderAddress': draftSnap.senderAddress,
+      'receiverName': draftSnap.receiverName,
+      'receiverMobile': draftSnap.receiverMobile,
+      'destinationType': draftSnap.destinationType,
+      'destinationName': draftSnap.destinationName,
+      'destinationAddress': draftSnap.destinationAddress,
+      'hubId': _resolveIntId(matchingHub?.id),
+      'productType': draftSnap.productType,
+      'description': draftSnap.description,
+      'quantity': draftSnap.quantity,
+      'weightKg': draftSnap.weightKg,
+      'dimensionsCm': draftSnap.dimensionsCm,
+      'category': draftSnap.category,
+      'collectorId': _resolveIntId(draftSnap.collectorId),
+    });
+    if (server == null) {
+      return placeOrderFromDraft();
+    }
+    _parcels.removeWhere((p) => p.id == server.id);
+    _parcels.insert(0, server);
+    _selectedParcelId = server.id;
+
+    final mgrName = _currentUser?.name ?? 'Karthik R.';
+    final shortTime = DateFormat('hh:mm a').format(DateTime.now());
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    _notifications.insertAll(0, [
+      NotificationModel(
+        id: 'n_col_$ts',
+        targetRole: UserRole.collector,
+        title: 'New order assigned',
+        subtitle: '${server.trackingId} • Mgr: $mgrName',
+        timestamp: shortTime,
+        category: 'assigned',
+        trackingId: server.trackingId,
+      ),
+      NotificationModel(
+        id: 'n_mgr_$ts',
+        targetRole: UserRole.manager,
+        title: 'Order placed & QR ready',
+        subtitle: '${server.trackingId} • ${draftSnap.senderName}',
+        timestamp: shortTime,
+        category: 'qr',
+        trackingId: server.trackingId,
+      ),
+      NotificationModel(
+        id: 'n_adm_$ts',
+        targetRole: UserRole.admin,
+        title: 'New parcel registered',
+        subtitle: '${server.trackingId} • ${draftSnap.sourceName}',
+        timestamp: shortTime,
+        category: 'info',
+        trackingId: server.trackingId,
+      ),
+    ]);
+    notifyListeners();
+    return server;
   }
 
   ParcelModel? findParcelByCodeOrTracking(String query) {

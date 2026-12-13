@@ -48,3 +48,11 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Python / Backend / Local DB
+__pycache__/
+*.pyc
+backend/.venv/
+backend/.env
+*.db
+android/.kotlin/

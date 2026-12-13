@@ -1,44 +1,26 @@
-# Peramman Parcel Service — FastAPI + PostgreSQL Backend (QR Tracking)
+# Peramman Parcel Service — FastAPI + PostgreSQL v3 Backend
 
-Standalone Python **FastAPI + PostgreSQL** backend built specifically for the Flutter frontend in `https://github.com/anbu661/PERAMMAN_PARCEL_APP` with **zero changes required in the Flutter frontend**.
+Modular **FastAPI** backend mapped directly to the **PostgreSQL 16 v3 schema** (`database/01_schema.sql`) and the Flutter mobile client (`lib/data/models/models.dart`).
 
-## What Is Included
-- **Unique Tracking URL QR Generation (`POST /api/v1/parcels`)**: Generates a unique cryptographic `qr_token` and tracking URL (`<APP_BASE_URL>/track/<qr_token>`), persists both in PostgreSQL (`parcels.qr_token`, `parcels.tracking_url`), and returns it in `qr_payload` so Flutter's `QrImageView` automatically encodes the scannable tracking URL.
-- **QR Verification (`POST /api/v1/parcels/verify-qr`)**: Detects scanned tracking URLs (`/track/<token>`), legacy `PPS|...` codes, Tracking IDs (`#SVK_SPT_...`), and Parcel Codes (`PRC-...`); verifies collector/manager ownership; and blocks duplicate scans on already-delivered parcels.
-- **QR Scan Status Update (`POST /api/v1/parcels/{id}/scan`)**: Updates `parcels.status`, writes an audit row into `parcel_events` with `scanned_url` and `scan_method`, creates Admin & Manager notifications, and broadcasts real-time updates over WebSocket (`/ws/tracking`).
-- **Live Public Tracking**: `GET /track/{token}` (HTML tracking page) and `GET /api/v1/public/track/{token}` (JSON).
-- **Full Flutter REST Contract**: Auth, Profile, Branches, Users, Shops, Hubs, Receivers, Pricing, Message Templates, Parcels, and Notifications on `/api/v1/*`.
+## Module Layout
+- `main.py` — FastAPI app, CORS allowlist, `/api/v1/health`, router wiring, Swagger `/docs`.
+- `database.py` — SQLAlchemy engine (`postgresql+psycopg2://`) & `SessionLocal`.
+- `models.py` — ORM models for `roles`, `offices`, `hubs`, `users`, `crackers_shops`, `parcel_categories`, `product_types`, `pricing_configs`, `rate_slabs`, `parcel_statuses`, `parcels`, `parcel_status_history`, `message_templates`, `notifications`, `password_reset_otps`.
+- `serializers.py` — `snake_case` serializers matching Flutter `models.dart`.
+- `db_helpers.py` — Sets `app.user_id`, `app.scan_location`, `app.scanned` per transaction for PostgreSQL triggers, plus constraint error translation.
+- `qr_service.py` — UUID / `/track/<uuid>` / Tracking ID / `PRC-XXXX` QR lookup.
+- `security.py` — `bcrypt` password verification/hashing & HMAC-SHA256 Bearer tokens.
+- `routers/auth.py` — `/api/v1/auth/login`, `/api/v1/profile`, password change & OTP reset.
+- `routers/admin.py` — `/api/v1/branches`, `/api/v1/users`, `/api/v1/shops`, `/api/v1/hubs`, `/api/v1/receivers`, `/api/v1/pricing`, `/api/v1/messages`.
+- `routers/parcels.py` — `/api/v1/parcels`, `/api/v1/parcels/verify-qr`, `/api/v1/parcels/{id}/scan`, `/track/{token}`, `/ws/tracking`, `/api/v1/notifications`.
 
-## Commit ONLY `backend/` to `anbu661/PERAMMAN_PARCEL_APP`
-Copy this `backend/` folder into the root of your local clone of `PERAMMAN_PARCEL_APP` without touching any Flutter files:
-
-```bash
-git clone https://github.com/anbu661/PERAMMAN_PARCEL_APP.git
-cd PERAMMAN_PARCEL_APP
-# Copy the backend/ folder into this repo root
-git add backend/
-git status   # Confirm ONLY backend/ files are staged (zero lib/ or Flutter files modified)
-git commit -m "Add FastAPI + PostgreSQL backend with QR scanning and tracking URLs"
-git push origin main
-```
-
-## Run the Backend Locally (Port 8080 — matches Flutter's default `ApiClient`)
+## Run Locally
 ```bash
 cd backend
-python3 -m venv .venv
-source .venv/bin/activate
+python -m venv .venv
+.venv\Scripts\activate   # or: source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-# Edit .env and set DATABASE_URL, SESSION_SECRET, and optional SEED_INITIAL_PASSWORD
-uvicorn main:app --host 0.0.0.0 --port 8080 --reload
+# Edit .env with your PostgreSQL DATABASE_URL and SESSION_SECRET
+uvicorn main:app --host 0.0.0.0 --port 8085 --reload
 ```
-
-Then run your Flutter app with no code edits:
-- **Android Emulator** (uses default `http://10.0.2.2:8080` automatically):
-  ```bash
-  flutter run
-  ```
-- **Physical Device / Flutter Web / Hosted URL**:
-  ```bash
-  flutter run --dart-define=API_BASE_URL=http://<YOUR_SERVER_IP>:8080
-  ```

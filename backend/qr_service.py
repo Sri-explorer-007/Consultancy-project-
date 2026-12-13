@@ -7,8 +7,9 @@ from urllib.parse import parse_qs, urlparse
 from fastapi import Request
 
 QR_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 TRACK_PATH_RE = re.compile(r"/track/([A-Za-z0-9_-]{8,64})/?$")
-PARCEL_CODE_RE = re.compile(r"^PRC-\d+$", re.IGNORECASE)
+PARCEL_CODE_RE = re.compile(r"^PRC-(\d+)$", re.IGNORECASE)
 
 
 @dataclass
@@ -79,8 +80,8 @@ def extract_qr_lookup(scanned_data: str) -> QrLookupResult:
         token = rel.group(1)
         return QrLookupResult(qr_token=token, detected_url=f"/track/{token}")
 
-    # 3. Direct cryptographic token: pps_...
-    if raw.startswith("pps_") and QR_TOKEN_RE.match(raw):
+    # 3. Direct cryptographic token or UUID: pps_... or 2a4e5e23-...
+    if (raw.startswith("pps_") and QR_TOKEN_RE.match(raw)) or UUID_RE.match(raw):
         return QrLookupResult(qr_token=raw, detected_url=f"/track/{raw}")
 
     # 4. Flutter legacy pipe format: PPS|#SVK_SPT_000105|PRC-8841|...
@@ -88,20 +89,18 @@ def extract_qr_lookup(scanned_data: str) -> QrLookupResult:
         parts = [p.strip() for p in raw.split("|") if p.strip()]
         second = parts[1] if len(parts) > 1 else ""
         third = parts[2] if len(parts) > 2 else ""
-        if second.startswith("http://") or second.startswith("https://") or second.startswith("/track/"):
+        if second.startswith("http://") or second.startswith("https://") or second.startswith("/track/") or UUID_RE.match(second):
             return extract_qr_lookup(second)
-        normalized_tid = (
-            second.upper() if second.startswith("#") else f"#{second.upper()}"
-        ) if second else None
+        normalized_tid = second.lstrip("#").upper() if second else None
         code = third.upper() if PARCEL_CODE_RE.match(third) else None
         return QrLookupResult(tracking_id=normalized_tid, parcel_code=code)
 
-    # 5. Direct Parcel Code (PRC-XXXX) or Tracking ID (#SVK_SPT_000105)
+    # 5. Direct Parcel Code (PRC-XXXX) or Tracking ID (#SVK_SPT_000105 / SVK_SPT_000105)
     parts = [p.strip() for p in raw.split("|") if p.strip()]
     first = parts[0] if parts else raw
     if PARCEL_CODE_RE.match(first):
         return QrLookupResult(parcel_code=first.upper())
-    normalized_tid = first.upper() if first.startswith("#") else f"#{first.upper()}"
+    normalized_tid = first.lstrip("#").upper()
     code = parts[1].upper() if len(parts) > 1 and PARCEL_CODE_RE.match(parts[1]) else None
     return QrLookupResult(tracking_id=normalized_tid, parcel_code=code)
 

@@ -408,6 +408,7 @@ class _ManagerQrScannerScreenState extends State<ManagerQrScannerScreen> {
   String? _error;
 
   bool get _cameraSupported =>
+      kIsWeb ||
       defaultTargetPlatform == TargetPlatform.android ||
       defaultTargetPlatform == TargetPlatform.iOS;
 

@@ -894,6 +894,7 @@ class _CollectorQrScannerScreenState extends State<CollectorQrScannerScreen> {
   ];
 
   bool get _cameraSupported =>
+      kIsWeb ||
       defaultTargetPlatform == TargetPlatform.android ||
       defaultTargetPlatform == TargetPlatform.iOS;
 

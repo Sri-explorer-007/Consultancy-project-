@@ -1,0 +1,37 @@
+name: Build Android Split APKs
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "Backend API Base URL (e.g. https://your-api.up.railway.app)"
+        required: false
+        default: "http://10.0.2.2:8085"
+  push:
+    branches: [main]
+    paths:
+      - "lib/**"
+      - "android/**"
+      - "pubspec.yaml"
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - name: Build Split-ABI Release APKs
+        run: |
+          API_URL="${{ github.event.inputs.api_base_url || 'http://10.0.2.2:8085' }}"
+          flutter build apk --split-per-abi --dart-define=API_BASE_URL="$API_URL"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: peramman-parcel-apks
+          path: build/app/outputs/flutter-apk/*.apk

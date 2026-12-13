@@ -262,6 +262,8 @@ class _AdminCreateBranchStep1ScreenState
   late TextEditingController _cityCtrl;
   late TextEditingController _pinCtrl;
   String _status = 'Active';
+  bool _saving = false;
+  String? _error;
 
   @override
   void initState() {
@@ -289,7 +291,8 @@ class _AdminCreateBranchStep1ScreenState
     super.dispose();
   }
 
-  void _next() {
+  Future<void> _next() async {
+    if (_saving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     final state = context.read<AppState>();
     final w = state.branchWizard;
@@ -302,18 +305,32 @@ class _AdminCreateBranchStep1ScreenState
     w.branchCity = _cityCtrl.text.trim();
     w.branchPin = _pinCtrl.text.trim();
 
-    final created = state.addBranch(
-      name: w.branchName,
-      code: w.branchCode,
-      status: w.branchStatus,
-      phone: w.branchPhone,
-      email: w.branchEmail,
-      address: w.branchAddress,
-      city: w.branchCity,
-      pincode: w.branchPin,
-    );
-    w.createdBranchId = created.id;
-    Navigator.of(context).pushNamed(AppRoutes.adminCreateBranchManagerStep2);
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final created = await state.addBranchAsync(
+        name: w.branchName,
+        code: w.branchCode,
+        status: w.branchStatus,
+        phone: w.branchPhone,
+        email: w.branchEmail,
+        address: w.branchAddress,
+        city: w.branchCity,
+        pincode: w.branchPin,
+      );
+      if (!mounted) return;
+      w.createdBranchId = created.id;
+      setState(() => _saving = false);
+      Navigator.of(context).pushNamed(AppRoutes.adminCreateBranchManagerStep2);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = e.toString();
+      });
+    }
   }
 
   @override
@@ -355,11 +372,16 @@ class _AdminCreateBranchStep1ScreenState
                         status: _status,
                         onStatusChanged: (v) => setState(() => _status = v),
                       ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        InlineBanner(message: _error!, isError: true),
+                      ],
                       const SizedBox(height: 18),
                       PrimaryButton(
-                        label: 'Save Branch & Create Manager',
+                        label: _saving ? 'Saving Branch...' : 'Save Branch & Create Manager',
                         icon: Icons.arrow_forward,
-                        onPressed: _next,
+                        isLoading: _saving,
+                        onPressed: _saving ? null : _next,
                       ),
                     ],
                   ),
@@ -500,6 +522,8 @@ class _AdminCreateBranchManagerStep2ScreenState
   late TextEditingController _loginCtrl;
   late TextEditingController _pwdCtrl;
   String _status = 'Active';
+  bool _saving = false;
+  String? _error;
 
   @override
   void initState() {
@@ -521,7 +545,8 @@ class _AdminCreateBranchManagerStep2ScreenState
     super.dispose();
   }
 
-  void _next() {
+  Future<void> _next() async {
+    if (_saving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     final state = context.read<AppState>();
     final w = state.branchWizard;
@@ -531,16 +556,30 @@ class _AdminCreateBranchManagerStep2ScreenState
     w.managerPassword = _pwdCtrl.text;
     w.managerStatus = _status;
 
-    final mgr = state.saveManager(
-      name: w.managerName,
-      phone: w.managerPhone,
-      loginId: w.managerLogin,
-      password: w.managerPassword,
-      branchId: w.createdBranchId ?? state.branches.first.id,
-      status: _status,
-    );
-    w.createdManagerId = mgr.id;
-    Navigator.of(context).pushNamed(AppRoutes.adminCreateBranchCollectorStep3);
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final mgr = await state.saveManagerAsync(
+        name: w.managerName,
+        phone: w.managerPhone,
+        loginId: w.managerLogin,
+        password: w.managerPassword,
+        branchId: w.createdBranchId ?? state.branches.first.id,
+        status: _status,
+      );
+      if (!mounted) return;
+      w.createdManagerId = mgr.id;
+      setState(() => _saving = false);
+      Navigator.of(context).pushNamed(AppRoutes.adminCreateBranchCollectorStep3);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = e.toString();
+      });
+    }
   }
 
   @override
@@ -701,11 +740,16 @@ class _AdminCreateBranchManagerStep2ScreenState
                           ],
                         ),
                       ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        InlineBanner(message: _error!, isError: true),
+                      ],
                       const SizedBox(height: 18),
                       PrimaryButton(
-                        label: 'Save Manager & Create Collector',
+                        label: _saving ? 'Saving Manager...' : 'Save Manager & Create Collector',
                         icon: Icons.arrow_forward,
-                        onPressed: _next,
+                        isLoading: _saving,
+                        onPressed: _saving ? null : _next,
                       ),
                     ],
                   ),
@@ -735,6 +779,8 @@ class _AdminCreateBranchCollectorStep3ScreenState
   late TextEditingController _loginCtrl;
   late TextEditingController _pwdCtrl;
   String _status = 'Active';
+  bool _saving = false;
+  String? _error;
 
   @override
   void initState() {
@@ -756,7 +802,8 @@ class _AdminCreateBranchCollectorStep3ScreenState
     super.dispose();
   }
 
-  void _next() {
+  Future<void> _next() async {
+    if (_saving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     final state = context.read<AppState>();
     final w = state.branchWizard;
@@ -766,17 +813,31 @@ class _AdminCreateBranchCollectorStep3ScreenState
     w.collectorPassword = _pwdCtrl.text;
     w.collectorStatus = _status;
 
-    final col = state.saveCollector(
-      name: w.collectorName,
-      phone: w.collectorPhone,
-      loginId: w.collectorLogin,
-      password: w.collectorPassword,
-      branchId: w.createdBranchId ?? state.branches.first.id,
-      parentManagerId: w.createdManagerId ?? state.managers.first.id,
-      status: _status,
-    );
-    w.createdCollectorId = col.id;
-    Navigator.of(context).pushNamed(AppRoutes.adminAssignShopsStep4);
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final col = await state.saveCollectorAsync(
+        name: w.collectorName,
+        phone: w.collectorPhone,
+        loginId: w.collectorLogin,
+        password: w.collectorPassword,
+        branchId: w.createdBranchId ?? state.branches.first.id,
+        parentManagerId: w.createdManagerId ?? state.managers.first.id,
+        status: _status,
+      );
+      if (!mounted) return;
+      w.createdCollectorId = col.id;
+      setState(() => _saving = false);
+      Navigator.of(context).pushNamed(AppRoutes.adminAssignShopsStep4);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = e.toString();
+      });
+    }
   }
 
   @override
@@ -949,11 +1010,16 @@ class _AdminCreateBranchCollectorStep3ScreenState
                           ],
                         ),
                       ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        InlineBanner(message: _error!, isError: true),
+                      ],
                       const SizedBox(height: 18),
                       PrimaryButton(
-                        label: 'Save Collector & Assign Shops',
+                        label: _saving ? 'Saving Collector...' : 'Save Collector & Assign Shops',
                         icon: Icons.arrow_forward,
-                        onPressed: _next,
+                        isLoading: _saving,
+                        onPressed: _saving ? null : _next,
                       ),
                     ],
                   ),

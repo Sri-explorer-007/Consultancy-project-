@@ -827,6 +827,7 @@ class _QrCameraViewfinderState extends State<QrCameraViewfinder> {
   DateTime? _lastAt;
 
   bool get _cameraSupported =>
+      kIsWeb ||
       defaultTargetPlatform == TargetPlatform.android ||
       defaultTargetPlatform == TargetPlatform.iOS;
 

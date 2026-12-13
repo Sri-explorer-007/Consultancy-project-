@@ -228,14 +228,17 @@ class ParcelRepository {
     return json is Map<String, dynamic> ? AppUser.fromJson(json) : null;
   }
 
-  Future<void> updateUser(
+  Future<AppUser?> updateUser(
     int userId,
     AppUser user, {
     int? branchId,
     int? parentManagerId,
   }) async {
-    await apiClient.put('${ApiEndpoints.users}/$userId', {
+    final res = await apiClient.put('${ApiEndpoints.users}/$userId', {
       'name': user.name,
+      'loginId': user.loginId,
+      if (user.password.isNotEmpty && user.password != '••••••••')
+        'password': user.password,
       'phone': user.phone,
       'branchId': branchId,
       if (parentManagerId != null) 'parentManagerId': parentManagerId,
@@ -243,6 +246,8 @@ class ParcelRepository {
         'assignedShopName': user.assignedShopName,
       'status': user.status,
     });
+    final json = res['user'];
+    return json is Map<String, dynamic> ? AppUser.fromJson(json) : null;
   }
 
   Future<void> updateUserStatus(int userId, String status) async {
