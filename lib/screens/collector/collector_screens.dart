@@ -63,11 +63,11 @@ class CollectorDashboardScreen extends StatelessWidget {
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(u?.name ?? 'Aravind S.',
+                              Text(u?.name ?? 'Collector',
                                   style: AppTypography.titleLg(
                                       color: Colors.white)),
                               Text(
-                                'Mgr: ${u?.parentManagerName ?? 'Karthik R.'}',
+                                'Mgr: ${u?.parentManagerName ?? 'Unassigned'}',
                                 style: AppTypography.labelSm(
                                     color: AppColors.primaryContainer),
                               ),

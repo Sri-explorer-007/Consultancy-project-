@@ -1315,7 +1315,7 @@ class AppState extends ChangeNotifier {
     final trackingId = '#${branch.code}_$seq';
     final parcelCode = 'PRC-${8850 + _parcels.length}';
     final now = _nowFormatted();
-    final mgrName = _currentUser?.name ?? 'Karthik R.';
+    final mgrName = _currentUser?.name ?? 'Manager';
     final mgrId = _currentUser?.id ?? 'u2';
 
     final created = ParcelModel(
@@ -1476,7 +1476,7 @@ class AppState extends ChangeNotifier {
     _parcels.insert(0, server);
     _selectedParcelId = server.id;
 
-    final mgrName = _currentUser?.name ?? 'Karthik R.';
+    final mgrName = _currentUser?.name ?? 'Manager';
     final shortTime = DateFormat('hh:mm a').format(DateTime.now());
     final ts = DateTime.now().millisecondsSinceEpoch;
     _notifications.insertAll(0, [
@@ -1653,7 +1653,7 @@ class AppState extends ChangeNotifier {
     String normalizedStatus,
     String location,
   ) {
-    final actor = _currentUser?.name ?? 'Aravind S.';
+    final actor = _currentUser?.name ?? 'Collector';
     final shortTime = DateFormat('hh:mm a').format(DateTime.now());
     final ts = DateTime.now().millisecondsSinceEpoch;
     _notifications.insertAll(0, [
@@ -1687,7 +1687,7 @@ class AppState extends ChangeNotifier {
     if (idx == -1) return null;
     final cur = _parcels[idx];
     final now = _nowFormatted();
-    final actor = _currentUser?.name ?? 'Aravind S.';
+    final actor = _currentUser?.name ?? 'Collector';
     final entry = ParcelStatusEntry(
       status: nextStatus,
       timestamp: now,

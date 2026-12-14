@@ -45,6 +45,15 @@ class ResetPasswordBody(BaseModel):
     newPassword: str
 
 
+def _serialize_with_manager(db: Session, user: User) -> dict[str, Any]:
+    user_map: dict[int, User] | None = None
+    if user.manager_id:
+        mgr = db.query(User).filter(User.id == user.manager_id).first()
+        if mgr:
+            user_map = {mgr.id: mgr}
+    return serialize_user(user, user_map)
+
+
 @router.post("/auth/login")
 def login(body: LoginBody, db: Session = Depends(get_db)):
     ident = body.loginId.strip()
@@ -77,12 +86,15 @@ def login(body: LoginBody, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="Incorrect password. Please try again.")
 
     token = sign_session_token(user, user_role)
-    return {"token": token, "user": serialize_user(user)}
+    return {"token": token, "user": _serialize_with_manager(db, user)}
 
 
 @router.get("/profile")
-def get_profile(me: User = Depends(get_current_user)):
-    return {"user": serialize_user(me)}
+def get_profile(
+    me: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return {"user": _serialize_with_manager(db, me)}
 
 
 @router.put("/profile")
@@ -104,7 +116,7 @@ def update_profile(
     except SQLAlchemyError as exc:
         db.rollback()
         raise_pg_error(exc)
-    return {"user": serialize_user(me)}
+    return {"user": _serialize_with_manager(db, me)}
 
 
 @router.post("/auth/change-password")
