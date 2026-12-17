@@ -1,77 +1,65 @@
-# Peramman Parcel Service — Mobile App & Shared Backend
+# Peramman Parcel Service
 
-Role-based parcel logistics platform (**Admin**, **Manager**, **Collector**) built with **Flutter** (mobile frontend), **Python FastAPI** (shared REST + WebSocket API), and **PostgreSQL 16** (centralized database with trigger-enforced business rules).
-
----
+Role-based parcel logistics application (**Admin**, **Manager**, **Collector**) built with **Flutter**, **FastAPI**, and **PostgreSQL 16**.
 
 ## Project Structure
 
 ```text
 PERAMMAN_PARCEL_APP/
-├── lib/                        # Flutter Mobile Application
-│   ├── core/                   # Theme tokens, colors, typography, routes
-│   ├── data/
-│   │   ├── models/             # Domain models (snake_case JSON contract)
-│   │   ├── repositories/       # Typed REST repository (ParcelRepository)
-│   │   ├── services/           # ApiClient (--dart-define=API_BASE_URL=...)
-│   │   └── seed/               # Offline fallback dataset
-│   ├── screens/                # Role-based UI (admin/, manager/, collector/, shared/)
-│   ├── state/                  # AppState (Provider + session persistence)
-│   └── widgets/                # Shared UI components & QR camera viewfinder
-├── backend/                    # Python FastAPI Shared Backend
-│   ├── main.py                 # App entrypoint, CORS, /api/v1/health, Swagger /docs
-│   ├── database.py             # SQLAlchemy engine & PostgreSQL session setup
-│   ├── models.py               # SQLAlchemy ORM mapped to PostgreSQL v3 schema
-│   ├── serializers.py          # snake_case JSON serializers matching Flutter models
-│   ├── db_helpers.py           # PostgreSQL app.user_id context, error & phone helpers
-│   ├── qr_service.py           # UUID / tracking URL QR verification & stage lookup
-│   ├── security.py             # bcrypt/PBKDF2 password hashing & Bearer token auth
-│   ├── routers/                # Modular endpoints (auth.py, admin.py, parcels.py)
-│   ├── .env.example            # Environment variable template
-│   └── requirements.txt        # Python dependencies
-├── database/                   # PostgreSQL 16 v3 SQL Schema & Setup Scripts
-│   ├── 01_schema.sql           # Tables, triggers, tracking counters, charge calc
-│   ├── 02_first_admin.sql      # Initial Admin seed
-│   └── 03_app_db_user.sql      # Least-privilege DB user
-├── .github/workflows/
-│   └── build-apk.yml           # GitHub Actions split-ABI Android APK build
-└── SCHEMA_AND_API_ANALYSIS.md  # Full frontend-backend-database mapping guide
+├── lib/                    # Flutter mobile application
+│   ├── core/               # Theme, colors, typography, routes
+│   ├── data/               # Models, REST repository, API client
+│   ├── screens/            # Admin, Manager, Collector, and shared screens
+│   ├── state/              # Provider state management
+│   └── widgets/            # Reusable UI widgets & QR scanner view
+├── backend/                # Python FastAPI REST API
+│   ├── main.py             # FastAPI entrypoint, CORS, /api/v1/health
+│   ├── database.py         # SQLAlchemy engine & PostgreSQL session setup
+│   ├── models.py           # ORM models mapped to PostgreSQL tables
+│   ├── serializers.py      # JSON response serializers
+│   ├── db_helpers.py       # PostgreSQL session context & error helpers
+│   ├── qr_service.py       # QR token generation & payload verification
+│   ├── security.py         # bcrypt password hashing & signed Bearer tokens
+│   ├── routers/            # auth.py, admin.py, parcels.py
+│   ├── .env.example        # Environment variables template
+│   └── requirements.txt    # Python dependencies
+├── database/               # PostgreSQL 16 schema and setup scripts
+│   ├── 01_schema.sql       # Tables, views, functions, triggers, constraints
+│   ├── 02_first_admin.sql  # Initial admin account setup
+│   ├── 03_app_db_user.sql  # Application database user setup
+│   ├── 04_health_check.sql # Schema verification queries
+│   ├── install.sh          # Database installation script
+│   ├── backup.sh           # pg_dump backup script
+│   └── restore.sh          # pg_restore / psql restore script
+└── .github/workflows/
+    └── build-apk.yml       # Split-ABI Android APK build workflow
 ```
 
----
-
-## Quick Start
+## Getting Started
 
 ### 1. Database (PostgreSQL 16)
-Load `database/01_schema.sql` (and `02_first_admin.sql`) into a PostgreSQL 16 database, then ensure the `offices` contact columns and Collector QR `status_transitions` are present.
+Load `database/01_schema.sql` and `database/02_first_admin.sql` into a PostgreSQL 16 database.
 
 ### 2. Backend (FastAPI)
 ```bash
 cd backend
 python -m venv .venv
-# Windows: .venv\Scripts\activate   |   Linux/macOS: source .venv/bin/activate
+# Windows: .venv\Scripts\activate | Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-# Edit .env with your DATABASE_URL and SESSION_SECRET
+# Update .env with your DATABASE_URL and SESSION_SECRET
 uvicorn main:app --host 0.0.0.0 --port 8085 --reload
 ```
-- **Health Check:** `GET /api/v1/health`
-- **Swagger / OpenAPI Docs:** `GET /docs`
+- Health check: `GET /api/v1/health`
+- API docs (Swagger): `GET /docs`
 
 ### 3. Mobile App (Flutter)
 ```bash
 flutter pub get
-# Android Emulator (defaults to http://10.0.2.2:8085):
-flutter run
-# Physical Device or Hosted Backend:
-flutter run --dart-define=API_BASE_URL=https://<YOUR_API_HOST>
-# Build Split-ABI Release APKs:
-flutter build apk --split-per-abi --dart-define=API_BASE_URL=https://<YOUR_API_HOST>
+flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8085
 ```
 
----
-
-## Demo Credentials
-- **Admin:** `admin@peramman.com` / `Peramman@123`
-- **Manager:** `M01_karthik` / `Peramman@123`
-- **Collector:** `COL-M01-04` / `Peramman@123`
+To build release APKs:
+```bash
+flutter build apk --split-per-abi --dart-define=API_BASE_URL=https://your-api-host
+```

@@ -1,516 +1,116 @@
--- PERAMMAN Parcel Service | PostgreSQL 16 | schema v3
--- Business rules that the database enforces (not the app):
---   * Booked parcels are locked. Only stage, collector, and cancellation may change.
---   * Stage moves follow the transition table and the setting role.
---   * Tracking IDs and charges are set by the database, never by the app.
---   * History tables (stage history, charge corrections, notifications) cannot be edited or deleted.
---   * Pending client: distance rule, price formula, rounding. Current pricing is a placeholder.
--- The app sets the acting user per request:
---   select set_config('app.user_id', '<users.id>', true)
+--
+-- PostgreSQL database dump
+--
 
-BEGIN;
-CREATE EXTENSION IF NOT EXISTS btree_gist;
+\restrict FPQmofe3sJvhcsziZg9uqvCCdnzRfc35HP1T64bQKVXtOHqmFh54J0uXgkS2dRE
 
--- ---------- helpers ----------
-CREATE FUNCTION app_user_id() RETURNS INTEGER LANGUAGE sql STABLE AS
-$$ SELECT NULLIF(CURRENT_SETTING('app.user_id', true), '')::INTEGER $$;
+-- Dumped from database version 16.16 (Debian 16.16-1.pgdg12+1)
+-- Dumped by pg_dump version 16.16
 
-CREATE FUNCTION app_role() RETURNS TEXT LANGUAGE PLPGSQL STABLE AS
-$$ DECLARE v TEXT; BEGIN SELECT r.name INTO v FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = app_user_id(); RETURN v; END $$;
+SET statement_timeout = 0;
+SET lock_timeout = 0;
+SET idle_in_transaction_session_timeout = 0;
+SET client_encoding = 'UTF8';
+SET standard_conforming_strings = on;
+SELECT pg_catalog.set_config('search_path', '', false);
+SET check_function_bodies = false;
+SET xmloption = content;
+SET client_min_messages = warning;
+SET row_security = off;
 
-CREATE FUNCTION require_admin() RETURNS void LANGUAGE PLPGSQL STABLE AS $$
-BEGIN
-  IF app_user_id() IS NOT NULL AND app_role() IS DISTINCT FROM 'ADMIN' THEN
-    RAISE EXCEPTION 'Only Admin can change this data';
-  END IF;
-END $$;
+--
+-- Name: public; Type: SCHEMA; Schema: -; Owner: -
+--
 
-CREATE FUNCTION admin_only() RETURNS TRIGGER LANGUAGE PLPGSQL AS $$
+-- *not* creating schema, since initdb creates it
+
+
+--
+-- Name: SCHEMA public; Type: COMMENT; Schema: -; Owner: -
+--
+
+COMMENT ON SCHEMA public IS '';
+
+
+--
+-- Name: btree_gist; Type: EXTENSION; Schema: -; Owner: -
+--
+
+CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA public;
+
+
+--
+-- Name: EXTENSION btree_gist; Type: COMMENT; Schema: -; Owner: -
+--
+
+COMMENT ON EXTENSION btree_gist IS 'support for indexing common datatypes in GiST';
+
+
+--
+-- Name: pg_stat_statements; Type: EXTENSION; Schema: -; Owner: -
+--
+
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA public;
+
+
+--
+-- Name: EXTENSION pg_stat_statements; Type: COMMENT; Schema: -; Owner: -
+--
+
+COMMENT ON EXTENSION pg_stat_statements IS 'track planning and execution statistics of all SQL statements executed';
+
+
+--
+-- Name: admin_only(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.admin_only() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
 BEGIN PERFORM require_admin(); IF tg_op = 'DELETE' THEN RETURN old; END IF; RETURN new; END $$;
 
-CREATE FUNCTION set_updated_at() RETURNS TRIGGER LANGUAGE PLPGSQL AS
-$$ BEGIN new.updated_at := now(); RETURN new; END $$;
 
-CREATE FUNCTION forbid_change() RETURNS TRIGGER LANGUAGE PLPGSQL AS
-$$ BEGIN RAISE EXCEPTION '% rows cannot be % (history is kept)', tg_table_name, lower(tg_op); END $$;
+--
+-- Name: app_role(); Type: FUNCTION; Schema: public; Owner: -
+--
 
--- ---------- access ----------
-CREATE TABLE roles (
-  id          INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  name        VARCHAR(50)  NOT NULL UNIQUE,
-  is_active   BOOLEAN      NOT NULL DEFAULT true,
-  created_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
-);
+CREATE FUNCTION public.app_role() RETURNS text
+    LANGUAGE plpgsql STABLE
+    AS $$ DECLARE v TEXT; BEGIN SELECT r.name INTO v FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = app_user_id(); RETURN v; END $$;
 
-CREATE TABLE permissions (
-  id          INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  code        VARCHAR(60)  NOT NULL UNIQUE,
-  description VARCHAR(200)
-);
 
-CREATE TABLE role_permissions (
-  role_id       INTEGER NOT NULL REFERENCES roles(id)       ON DELETE CASCADE,
-  permission_id INTEGER NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
-  PRIMARY KEY (role_id, permission_id)
-);
-CREATE INDEX ON role_permissions(permission_id);
+--
+-- Name: app_user_id(); Type: FUNCTION; Schema: public; Owner: -
+--
 
--- ---------- places ----------
-CREATE TABLE offices (
-  id          INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  code        VARCHAR(3)   NOT NULL UNIQUE CHECK (code ~ '^[A-Z]{3}$'),
-  name        VARCHAR(100) NOT NULL CHECK (btrim(name) <> ''),
-  address     VARCHAR(300),
-  is_active   BOOLEAN      NOT NULL DEFAULT true,
-  created_at  TIMESTAMPTZ  NOT NULL DEFAULT now(),
-  updated_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
-);
+CREATE FUNCTION public.app_user_id() RETURNS integer
+    LANGUAGE sql STABLE
+    AS $$ SELECT NULLIF(CURRENT_SETTING('app.user_id', true), '')::INTEGER $$;
 
-CREATE TABLE hubs (
-  id          INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  name        VARCHAR(100) NOT NULL UNIQUE CHECK (btrim(name) <> ''),
-  address     VARCHAR(300),
-  phone       VARCHAR(16)  CHECK (phone ~ '^\+91[6-9][0-9]{9}$'),
-  is_active   BOOLEAN      NOT NULL DEFAULT true,
-  created_at  TIMESTAMPTZ  NOT NULL DEFAULT now(),
-  updated_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
-);
 
--- ---------- users (one role each) ----------
--- Users are deactivated, never deleted: every business row points back to them.
-CREATE TABLE users (
-  id            INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  role_id       INTEGER      NOT NULL REFERENCES roles(id)    ON DELETE RESTRICT,
-  office_id     INTEGER               REFERENCES offices(id)  ON DELETE RESTRICT,
-  manager_id    INTEGER               REFERENCES users(id)    ON DELETE RESTRICT,
-  login_id      VARCHAR(40)  NOT NULL UNIQUE CHECK (login_id ~ '^[A-Za-z0-9_.]{3,40}$'),
-  email         VARCHAR(320) UNIQUE CHECK (email IS NULL OR email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$'),
-  phone         VARCHAR(16)  NOT NULL UNIQUE CHECK (phone ~ '^\+91[6-9][0-9]{9}$'),
-  full_name     VARCHAR(100) NOT NULL CHECK (btrim(full_name) <> ''),
-  password_hash VARCHAR(255) NOT NULL,
-  access_scope  VARCHAR(6)   NOT NULL DEFAULT 'OFFICE' CHECK (access_scope IN ('ALL','OFFICE')),
-  is_active     BOOLEAN      NOT NULL DEFAULT true,
-  created_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
-  updated_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
-  CHECK (manager_id IS NULL OR manager_id <> id)
-);
-CREATE INDEX ON users(role_id);
-CREATE INDEX ON users(office_id);
-CREATE INDEX ON users(manager_id);
+--
+-- Name: audit_row(); Type: FUNCTION; Schema: public; Owner: -
+--
 
-CREATE TABLE refresh_tokens (
-  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  user_id     INTEGER     NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  token_hash  CHAR(64)    NOT NULL UNIQUE CHECK (token_hash ~ '^[0-9a-f]{64}$'),  -- SHA-256 hex
-  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-  expires_at  TIMESTAMPTZ NOT NULL,
-  revoked_at  TIMESTAMPTZ,
-  CHECK (expires_at > created_at)
-);
-CREATE INDEX ON refresh_tokens(user_id);
-
-CREATE TABLE password_reset_otps (
-  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  user_id     INTEGER      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  channel     VARCHAR(5)   NOT NULL CHECK (channel IN ('EMAIL','SMS')),
-  code_hash   CHAR(64)     NOT NULL CHECK (code_hash ~ '^[0-9a-f]{64}$'),        -- SHA-256 hex
-  attempts    SMALLINT     NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-  created_at  TIMESTAMPTZ  NOT NULL DEFAULT now(),
-  expires_at  TIMESTAMPTZ  NOT NULL,
-  used_at     TIMESTAMPTZ,
-  CHECK (expires_at > created_at)
-);
-CREATE INDEX ON password_reset_otps(user_id, created_at DESC);
-
-CREATE TABLE device_tokens (
-  id          INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  user_id     INTEGER      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  push_token  VARCHAR(256) NOT NULL UNIQUE,
-  platform    VARCHAR(7)   NOT NULL CHECK (platform IN ('ANDROID','IOS','WEB')),
-  is_active   BOOLEAN      NOT NULL DEFAULT true,
-  created_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
-);
-CREATE INDEX ON device_tokens(user_id);
-
-CREATE TABLE notifications (
-  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  user_id     INTEGER      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  title       VARCHAR(120) NOT NULL,
-  body        VARCHAR(400),
-  is_read     BOOLEAN      NOT NULL DEFAULT false,
-  created_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
-);
-CREATE INDEX ON notifications(user_id, is_read);
-
-CREATE TABLE system_settings (
-  setting_key   VARCHAR(60)  PRIMARY KEY,
-  setting_value VARCHAR(500) NOT NULL,
-  updated_by    INTEGER      REFERENCES users(id) ON DELETE RESTRICT,
-  updated_at    TIMESTAMPTZ  NOT NULL DEFAULT now()
-);
-CREATE INDEX ON system_settings(updated_by);
-
--- ---------- receivers and shops (Admin registers) ----------
-CREATE TABLE receivers (
-  id          INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  full_name   VARCHAR(100) NOT NULL CHECK (btrim(full_name) <> ''),
-  phone       VARCHAR(16)  NOT NULL CHECK (phone ~ '^\+91[6-9][0-9]{9}$'),
-  address     VARCHAR(300),
-  is_active   BOOLEAN      NOT NULL DEFAULT true,
-  created_at  TIMESTAMPTZ  NOT NULL DEFAULT now(),
-  updated_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
-);
-CREATE INDEX ON receivers(phone);
-
-CREATE TABLE crackers_shops (
-  id                  INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  shop_code           VARCHAR(20)  NOT NULL UNIQUE CHECK (shop_code ~ '^SHP-[A-Z]{3}-[0-9]{2,6}$'),
-  office_id           INTEGER      NOT NULL REFERENCES offices(id) ON DELETE RESTRICT,
-  manager_id          INTEGER      NOT NULL REFERENCES users(id)   ON DELETE RESTRICT,   -- one Manager per shop
-  name                VARCHAR(100) NOT NULL CHECK (btrim(name) <> ''),
-  owner_name          VARCHAR(100),
-  phone               VARCHAR(16)  CHECK (phone ~ '^\+91[6-9][0-9]{9}$'),
-  address             VARCHAR(300),
-  pickup_from         TIME,
-  pickup_to           TIME,
-  verification_status VARCHAR(8)   NOT NULL DEFAULT 'PENDING' CHECK (verification_status IN ('PENDING','VERIFIED')),
-  is_active           BOOLEAN      NOT NULL DEFAULT true,
-  created_at          TIMESTAMPTZ  NOT NULL DEFAULT now(),
-  updated_at          TIMESTAMPTZ  NOT NULL DEFAULT now(),
-  UNIQUE (office_id, name),
-  CHECK (pickup_to IS NULL OR pickup_from IS NULL OR pickup_to > pickup_from)
-);
-CREATE INDEX ON crackers_shops(office_id);
-CREATE INDEX ON crackers_shops(manager_id);
-
--- ---------- pricing and categories ----------
-CREATE TABLE parcel_categories (
-  id            INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  name          VARCHAR(20)   NOT NULL UNIQUE CHECK (btrim(name) <> ''),   -- Small, Medium, Large
-  max_length_cm NUMERIC(7,2)  CHECK (max_length_cm > 0),   -- null = no limit; client to confirm
-  max_width_cm  NUMERIC(7,2)  CHECK (max_width_cm  > 0),
-  max_height_cm NUMERIC(7,2)  CHECK (max_height_cm > 0),
-  max_weight_kg NUMERIC(8,3)  CHECK (max_weight_kg > 0),
-  is_active     BOOLEAN       NOT NULL DEFAULT true
-);
-
-CREATE TABLE product_types (
-  id        INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  name      VARCHAR(60) NOT NULL UNIQUE CHECK (btrim(name) <> ''),
-  is_active BOOLEAN     NOT NULL DEFAULT true
-);
-
-CREATE TABLE pricing_configs (
-  id                 INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  name               VARCHAR(100) NOT NULL CHECK (btrim(name) <> ''),
-  effective_from     DATE         NOT NULL,
-  effective_to       DATE,
-  volumetric_divisor NUMERIC(8,2) CHECK (volumetric_divisor > 0),   -- client to confirm
-  rounding_mode      VARCHAR(7)   NOT NULL DEFAULT 'NEAREST' CHECK (rounding_mode IN ('NEAREST','UP','DOWN')),
-  rounding_step      NUMERIC(6,2) NOT NULL DEFAULT 1 CHECK (rounding_step > 0),
-  created_by         INTEGER      NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-  created_at         TIMESTAMPTZ  NOT NULL DEFAULT now(),
-  CHECK (effective_to IS NULL OR effective_to >= effective_from),
-  EXCLUDE USING gist (daterange(effective_from, effective_to, '[]') WITH &&)   -- one price list per date
-);
-CREATE INDEX ON pricing_configs(created_by);
-
-CREATE TABLE rate_slabs (
-  id                INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  pricing_config_id INTEGER       NOT NULL REFERENCES pricing_configs(id) ON DELETE RESTRICT,
-  category_id       INTEGER                REFERENCES parcel_categories(id) ON DELETE RESTRICT,
-  min_distance_km   NUMERIC(8,2)  NOT NULL DEFAULT 0 CHECK (min_distance_km >= 0),
-  max_distance_km   NUMERIC(8,2),
-  min_weight_kg     NUMERIC(8,3)  NOT NULL DEFAULT 0 CHECK (min_weight_kg >= 0),
-  max_weight_kg     NUMERIC(8,3),
-  base_charge       NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (base_charge >= 0),
-  per_kg            NUMERIC(10,4) NOT NULL DEFAULT 0 CHECK (per_kg >= 0),
-  per_km            NUMERIC(10,4) NOT NULL DEFAULT 0 CHECK (per_km >= 0),
-  per_kg_km         NUMERIC(10,6) NOT NULL DEFAULT 0 CHECK (per_kg_km >= 0),
-  minimum_charge    NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (minimum_charge >= 0),
-  CHECK (max_distance_km IS NULL OR max_distance_km > min_distance_km),
-  CHECK (max_weight_kg   IS NULL OR max_weight_kg   > min_weight_kg),
-  EXCLUDE USING gist (
-    pricing_config_id WITH =,
-    (COALESCE(category_id, 0)) WITH =,
-    numrange(min_distance_km, max_distance_km, '[)') WITH &&,
-    numrange(min_weight_kg,   max_weight_kg,   '[)') WITH &&)
-);
-CREATE INDEX ON rate_slabs(pricing_config_id);
-CREATE INDEX ON rate_slabs(category_id);
-
--- ---------- stages (configured by Admin) ----------
-CREATE TABLE parcel_statuses (
-  id          INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  code        VARCHAR(30)  NOT NULL UNIQUE CHECK (code ~ '^[A-Z_]+$'),
-  label       VARCHAR(60)  NOT NULL,
-  sort_order  INTEGER      NOT NULL DEFAULT 0,
-  is_final    BOOLEAN      NOT NULL DEFAULT false,
-  is_active   BOOLEAN      NOT NULL DEFAULT true
-);
-
-CREATE TABLE status_roles (                                  -- which role may SET a stage
-  status_id INTEGER NOT NULL REFERENCES parcel_statuses(id) ON DELETE RESTRICT,
-  role_id   INTEGER NOT NULL REFERENCES roles(id)           ON DELETE RESTRICT,
-  PRIMARY KEY (status_id, role_id)
-);
-CREATE INDEX ON status_roles(role_id);
-
-CREATE TABLE status_transitions (                            -- allowed moves
-  from_status_id INTEGER     NOT NULL REFERENCES parcel_statuses(id) ON DELETE RESTRICT,
-  to_status_id   INTEGER     NOT NULL REFERENCES parcel_statuses(id) ON DELETE RESTRICT,
-  applies_to     VARCHAR(4)  NOT NULL DEFAULT 'ANY' CHECK (applies_to IN ('ANY','HUB','HOME')),
-  PRIMARY KEY (from_status_id, to_status_id),
-  CHECK (from_status_id <> to_status_id)
-);
-CREATE INDEX ON status_transitions(to_status_id);
-
-CREATE TABLE office_tracking_counters (
-  office_id   INTEGER PRIMARY KEY REFERENCES offices(id) ON DELETE RESTRICT,
-  last_number BIGINT  NOT NULL DEFAULT 0 CHECK (last_number >= 0)
-);
-
--- ---------- parcels ----------
-CREATE TABLE parcels (
-  id                    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  tracking_id           VARCHAR(24)   NOT NULL UNIQUE,                    -- SVK_PER_000001
-  qr_code               UUID          NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  office_id             INTEGER       NOT NULL REFERENCES offices(id)              ON DELETE RESTRICT,
-  entry_type            VARCHAR(12)   NOT NULL CHECK (entry_type IN ('OFFICE_ENTRY','SHOP_PICKUP')),
-  destination_type      VARCHAR(4)    NOT NULL CHECK (destination_type IN ('HUB','HOME')),
-  booked_by             INTEGER       NOT NULL REFERENCES users(id)                ON DELETE RESTRICT,
-  crackers_shop_id      INTEGER                REFERENCES crackers_shops(id)       ON DELETE RESTRICT,
-  hub_id                INTEGER                REFERENCES hubs(id)                 ON DELETE RESTRICT,
-  receiver_id           INTEGER                REFERENCES receivers(id)            ON DELETE RESTRICT,
-  product_type_id       INTEGER       NOT NULL REFERENCES product_types(id)        ON DELETE RESTRICT,
-  category_id           INTEGER       NOT NULL REFERENCES parcel_categories(id)    ON DELETE RESTRICT,
-  pricing_config_id     INTEGER       NOT NULL REFERENCES pricing_configs(id)      ON DELETE RESTRICT,
-  rate_slab_id          INTEGER       NOT NULL REFERENCES rate_slabs(id)           ON DELETE RESTRICT,
-  current_status_id     INTEGER       NOT NULL REFERENCES parcel_statuses(id)      ON DELETE RESTRICT,
-  assigned_collector_id INTEGER                REFERENCES users(id)                ON DELETE RESTRICT,
-  cancelled_by          INTEGER                REFERENCES users(id)                ON DELETE RESTRICT,
-  sender_name           VARCHAR(100)  NOT NULL CHECK (btrim(sender_name) <> ''),
-  sender_phone          VARCHAR(16)   NOT NULL CHECK (sender_phone ~ '^\+91[6-9][0-9]{9}$'),
-  receiver_name         VARCHAR(100)  NOT NULL CHECK (btrim(receiver_name) <> ''),
-  receiver_phone        VARCHAR(16)   NOT NULL CHECK (receiver_phone ~ '^\+91[6-9][0-9]{9}$'),
-  delivery_address      VARCHAR(300),
-  description           VARCHAR(300),
-  quantity              SMALLINT      NOT NULL DEFAULT 1 CHECK (quantity > 0),
-  length_cm             NUMERIC(7,2)  NOT NULL CHECK (length_cm > 0),
-  width_cm              NUMERIC(7,2)  NOT NULL CHECK (width_cm  > 0),
-  height_cm             NUMERIC(7,2)  NOT NULL CHECK (height_cm > 0),
-  weight_kg             NUMERIC(8,3)  NOT NULL CHECK (weight_kg > 0),
-  distance_km           NUMERIC(8,2)  NOT NULL CHECK (distance_km >= 0),   -- pending client
-  chargeable_weight_kg  NUMERIC(8,3)  NOT NULL,
-  booked_charge         NUMERIC(10,2) NOT NULL CHECK (booked_charge >= 0),
-  additional_charge     NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (additional_charge >= 0),
-  price_breakdown       JSONB         NOT NULL,
-  assigned_at           TIMESTAMPTZ,
-  cancelled_at          TIMESTAMPTZ,
-  cancel_reason         VARCHAR(200),
-  booked_at             TIMESTAMPTZ   NOT NULL DEFAULT now(),
-  updated_at            TIMESTAMPTZ   NOT NULL DEFAULT now(),
-  CHECK ((assigned_collector_id IS NULL) = (assigned_at IS NULL)),
-  CHECK ((cancelled_at IS NULL) = (cancelled_by IS NULL)),
-  CHECK ((destination_type = 'HUB'  AND hub_id IS NOT NULL)
-      OR (destination_type = 'HOME' AND hub_id IS NULL AND delivery_address IS NOT NULL)),
-  CHECK (entry_type = 'OFFICE_ENTRY' OR crackers_shop_id IS NOT NULL)
-);
-CREATE INDEX ON parcels(office_id, booked_at DESC);
-CREATE INDEX ON parcels(office_id, current_status_id);
-CREATE INDEX ON parcels(assigned_collector_id, current_status_id);
-CREATE INDEX ON parcels(current_status_id);
-CREATE INDEX ON parcels(booked_by);
-CREATE INDEX ON parcels(crackers_shop_id);
-CREATE INDEX ON parcels(hub_id);
-CREATE INDEX ON parcels(receiver_id);
-CREATE INDEX ON parcels(product_type_id);
-CREATE INDEX ON parcels(category_id);
-CREATE INDEX ON parcels(pricing_config_id);
-CREATE INDEX ON parcels(rate_slab_id);
-CREATE INDEX ON parcels(cancelled_by);
-CREATE INDEX ON parcels(receiver_phone);
-CREATE INDEX ON parcels(sender_phone);
-
-CREATE TABLE collection_records (
-  id                 BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  parcel_id          BIGINT      NOT NULL UNIQUE REFERENCES parcels(id)        ON DELETE RESTRICT,
-  crackers_shop_id   INTEGER     NOT NULL REFERENCES crackers_shops(id)        ON DELETE RESTRICT,
-  collected_by       INTEGER     NOT NULL REFERENCES users(id)                 ON DELETE RESTRICT,
-  responsible_person VARCHAR(100),
-  remarks            VARCHAR(300),
-  collected_at       TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX ON collection_records(crackers_shop_id);
-CREATE INDEX ON collection_records(collected_by);
-
-CREATE TABLE parcel_status_history (
-  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  parcel_id     BIGINT       NOT NULL REFERENCES parcels(id)            ON DELETE RESTRICT,
-  status_id     INTEGER      NOT NULL REFERENCES parcel_statuses(id)    ON DELETE RESTRICT,
-  changed_by    INTEGER      NOT NULL REFERENCES users(id)              ON DELETE RESTRICT,
-  location_text VARCHAR(120),                                           -- scan location
-  scanned_by_qr BOOLEAN      NOT NULL DEFAULT false,
-  remarks       VARCHAR(300),
-  changed_at    TIMESTAMPTZ  NOT NULL DEFAULT now()
-);
-CREATE INDEX ON parcel_status_history(parcel_id, changed_at);
-CREATE INDEX ON parcel_status_history(status_id);
-CREATE INDEX ON parcel_status_history(changed_by);
-
-CREATE TABLE parcel_charge_corrections (
-  id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  parcel_id    BIGINT        NOT NULL REFERENCES parcels(id) ON DELETE RESTRICT,
-  old_charge   NUMERIC(10,2) NOT NULL CHECK (old_charge >= 0),
-  new_charge   NUMERIC(10,2) NOT NULL CHECK (new_charge >= 0),
-  reason       VARCHAR(300)  NOT NULL CHECK (btrim(reason) <> ''),
-  corrected_by INTEGER       NOT NULL REFERENCES users(id)  ON DELETE RESTRICT,
-  corrected_at TIMESTAMPTZ   NOT NULL DEFAULT now(),
-  CHECK (new_charge <> old_charge)
-);
-CREATE INDEX ON parcel_charge_corrections(parcel_id);
-CREATE INDEX ON parcel_charge_corrections(corrected_by);
-
-CREATE TABLE dispatch_trips (
-  id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  office_id       INTEGER     NOT NULL REFERENCES offices(id) ON DELETE RESTRICT,
-  hub_id          INTEGER     NOT NULL REFERENCES hubs(id)    ON DELETE RESTRICT,
-  collector_id    INTEGER     NOT NULL REFERENCES users(id)   ON DELETE RESTRICT,
-  origin_location VARCHAR(120),
-  vehicle_number  VARCHAR(15),
-  trip_reference  VARCHAR(50),
-  departed_at     TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX ON dispatch_trips(office_id, departed_at DESC);
-CREATE INDEX ON dispatch_trips(hub_id);
-CREATE INDEX ON dispatch_trips(collector_id);
-
-CREATE TABLE dispatch_parcels (
-  trip_id        BIGINT      NOT NULL REFERENCES dispatch_trips(id) ON DELETE RESTRICT,
-  parcel_id      BIGINT      NOT NULL UNIQUE REFERENCES parcels(id) ON DELETE RESTRICT,
-  loaded_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-  handed_over_at TIMESTAMPTZ,
-  PRIMARY KEY (trip_id, parcel_id)
-);
-
--- ---------- customer messages (Admin only, receiver only) ----------
-CREATE TABLE message_templates (
-  id                  INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  name                VARCHAR(60)  NOT NULL UNIQUE CHECK (btrim(name) <> ''),
-  status_id           INTEGER      NOT NULL REFERENCES parcel_statuses(id) ON DELETE RESTRICT,
-  channel             VARCHAR(8)   NOT NULL CHECK (channel IN ('SMS','WHATSAPP')),
-  body                VARCHAR(600) NOT NULL CHECK (btrim(body) <> ''),
-  include_tracking_id BOOLEAN      NOT NULL DEFAULT false,
-  is_active           BOOLEAN      NOT NULL DEFAULT true
-);
-CREATE INDEX ON message_templates(status_id);
-
-CREATE TABLE notification_logs (
-  id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  parcel_id       BIGINT       NOT NULL REFERENCES parcels(id)           ON DELETE RESTRICT,
-  template_id     INTEGER      NOT NULL REFERENCES message_templates(id) ON DELETE RESTRICT,
-  triggered_by    INTEGER      NOT NULL REFERENCES users(id)             ON DELETE RESTRICT,
-  recipient_phone VARCHAR(16)  NOT NULL,
-  message_text    VARCHAR(800) NOT NULL,
-  delivery_status VARCHAR(7)   NOT NULL DEFAULT 'PENDING' CHECK (delivery_status IN ('PENDING','SENT','FAILED')),
-  sent_at         TIMESTAMPTZ  NOT NULL DEFAULT now()
-);
-CREATE INDEX ON notification_logs(parcel_id);
-CREATE INDEX ON notification_logs(template_id);
-CREATE INDEX ON notification_logs(triggered_by);
-
--- ---------- audit ----------
-CREATE TABLE audit_log (
-  id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  user_id    INTEGER      REFERENCES users(id) ON DELETE RESTRICT,
-  table_name VARCHAR(60)  NOT NULL,
-  record_id  VARCHAR(40),
-  action     VARCHAR(6)   NOT NULL CHECK (action IN ('INSERT','UPDATE','DELETE')),
-  old_value  JSONB,
-  new_value  JSONB,
-  created_at TIMESTAMPTZ  NOT NULL DEFAULT now()
-);
-CREATE INDEX ON audit_log(table_name, record_id);
-CREATE INDEX ON audit_log(user_id);
-CREATE INDEX ON audit_log(created_at DESC);
-
--- =====================================================================
--- RULES
--- =====================================================================
-
--- A user may change only their own password. Everything else needs Admin.
-CREATE FUNCTION users_before_write() RETURNS TRIGGER LANGUAGE PLPGSQL AS $$
-DECLARE rname TEXT; mrole TEXT; moffice INTEGER;
+CREATE FUNCTION public.audit_row() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE o JSONB := CASE WHEN tg_op <> 'INSERT' THEN to_jsonb(old) - 'password_hash' END;
+        n JSONB := CASE WHEN tg_op <> 'DELETE' THEN to_jsonb(new) - 'password_hash' END;
 BEGIN
-  IF tg_op = 'UPDATE' AND app_user_id() = old.id AND app_role() IS DISTINCT FROM 'ADMIN' THEN
-    IF (to_jsonb(new) - 'password_hash' - 'updated_at') IS DISTINCT FROM (to_jsonb(old) - 'password_hash' - 'updated_at') THEN
-      RAISE EXCEPTION 'Only Admin can change this user';
-    END IF;
-  ELSIF tg_op = 'INSERT' OR app_user_id() IS NOT NULL THEN
-    PERFORM require_admin();
-  END IF;
-  SELECT name INTO rname FROM roles WHERE id = new.role_id;
-  IF rname = 'ADMIN' THEN
-    new.office_id := NULL; new.manager_id := NULL; new.access_scope := 'ALL';
-  ELSIF rname = 'MANAGER' THEN
-    IF new.office_id IS NULL THEN RAISE EXCEPTION 'Manager needs an office'; END IF;
-    new.manager_id := NULL; new.access_scope := 'OFFICE';
-  ELSIF rname = 'COLLECTOR' THEN
-    IF new.office_id IS NULL OR new.manager_id IS NULL THEN
-      RAISE EXCEPTION 'Collector needs an office and a Manager';
-    END IF;
-    SELECT r.name, m.office_id INTO mrole, moffice
-      FROM users m JOIN roles r ON r.id = m.role_id WHERE m.id = new.manager_id;
-    IF mrole IS DISTINCT FROM 'MANAGER' OR moffice IS DISTINCT FROM new.office_id THEN
-      RAISE EXCEPTION 'Collector''s Manager must be a Manager of the same office';
-    END IF;
-    new.access_scope := 'OFFICE';
-  END IF;
-  new.updated_at := now();
-  RETURN new;
+  INSERT INTO audit_log(user_id, table_name, record_id, action, old_value, new_value)
+  VALUES (app_user_id(), tg_table_name, COALESCE(COALESCE(n, o)->>'id', COALESCE(n, o)->>'setting_key'), tg_op, o, n);
+  RETURN NULL;
 END $$;
-CREATE TRIGGER users_bw BEFORE INSERT OR UPDATE ON users
-  FOR EACH ROW EXECUTE FUNCTION users_before_write();
 
-CREATE FUNCTION shops_check() RETURNS TRIGGER LANGUAGE PLPGSQL AS $$
-DECLARE r TEXT; o INTEGER;
-BEGIN
-  PERFORM require_admin();
-  SELECT ro.name, u.office_id INTO r, o FROM users u JOIN roles ro ON ro.id = u.role_id WHERE u.id = new.manager_id;
-  IF r IS DISTINCT FROM 'MANAGER' OR o IS DISTINCT FROM new.office_id THEN
-    RAISE EXCEPTION 'Shop Manager must be a Manager of the same office';
-  END IF;
-  new.updated_at := now();
-  RETURN new;
-END $$;
-CREATE TRIGGER shops_bw BEFORE INSERT OR UPDATE ON crackers_shops
-  FOR EACH ROW EXECUTE FUNCTION shops_check();
 
--- Admin-only reference data
-CREATE TRIGGER t_admin_offices     BEFORE INSERT OR UPDATE OR DELETE ON offices             FOR EACH ROW EXECUTE FUNCTION admin_only();
-CREATE TRIGGER t_admin_hubs        BEFORE INSERT OR UPDATE OR DELETE ON hubs                FOR EACH ROW EXECUTE FUNCTION admin_only();
-CREATE TRIGGER t_admin_receivers   BEFORE INSERT OR UPDATE OR DELETE ON receivers           FOR EACH ROW EXECUTE FUNCTION admin_only();
-CREATE TRIGGER t_admin_categories  BEFORE INSERT OR UPDATE OR DELETE ON parcel_categories   FOR EACH ROW EXECUTE FUNCTION admin_only();
-CREATE TRIGGER t_admin_products    BEFORE INSERT OR UPDATE OR DELETE ON product_types       FOR EACH ROW EXECUTE FUNCTION admin_only();
-CREATE TRIGGER t_admin_pricing     BEFORE INSERT OR UPDATE OR DELETE ON pricing_configs     FOR EACH ROW EXECUTE FUNCTION admin_only();
-CREATE TRIGGER t_admin_slabs       BEFORE INSERT OR UPDATE OR DELETE ON rate_slabs          FOR EACH ROW EXECUTE FUNCTION admin_only();
-CREATE TRIGGER t_admin_statuses    BEFORE INSERT OR UPDATE OR DELETE ON parcel_statuses     FOR EACH ROW EXECUTE FUNCTION admin_only();
-CREATE TRIGGER t_admin_sroles      BEFORE INSERT OR UPDATE OR DELETE ON status_roles        FOR EACH ROW EXECUTE FUNCTION admin_only();
-CREATE TRIGGER t_admin_transitions BEFORE INSERT OR UPDATE OR DELETE ON status_transitions  FOR EACH ROW EXECUTE FUNCTION admin_only();
-CREATE TRIGGER t_admin_templates   BEFORE INSERT OR UPDATE OR DELETE ON message_templates   FOR EACH ROW EXECUTE FUNCTION admin_only();
-CREATE TRIGGER t_admin_settings    BEFORE INSERT OR UPDATE OR DELETE ON system_settings     FOR EACH ROW EXECUTE FUNCTION admin_only();
-CREATE TRIGGER t_admin_roles       BEFORE INSERT OR UPDATE OR DELETE ON roles               FOR EACH ROW EXECUTE FUNCTION admin_only();
+--
+-- Name: calc_parcel_charge(integer, numeric, numeric, numeric, numeric, numeric); Type: FUNCTION; Schema: public; Owner: -
+--
 
-CREATE TRIGGER t_upd BEFORE UPDATE ON offices         FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-CREATE TRIGGER t_upd BEFORE UPDATE ON hubs            FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-CREATE TRIGGER t_upd BEFORE UPDATE ON receivers       FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-CREATE TRIGGER t_upd BEFORE UPDATE ON system_settings FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-
--- Price calculation. PLACEHOLDER until the client gives the real formula.
-CREATE FUNCTION calc_parcel_charge(
-  p_category INTEGER, p_l NUMERIC, p_w NUMERIC, p_h NUMERIC, p_weight NUMERIC, p_distance NUMERIC,
-  out config_id INTEGER, out slab_id INTEGER, out chargeable NUMERIC, out charge NUMERIC, out breakdown JSONB)
-LANGUAGE PLPGSQL STABLE AS $$
+CREATE FUNCTION public.calc_parcel_charge(p_category integer, p_l numeric, p_w numeric, p_h numeric, p_weight numeric, p_distance numeric, OUT config_id integer, OUT slab_id integer, OUT chargeable numeric, OUT charge numeric, OUT breakdown jsonb) RETURNS record
+    LANGUAGE plpgsql STABLE
+    AS $$
 DECLARE c pricing_configs%rowtype; s rate_slabs%rowtype; vol NUMERIC := 0; raw NUMERIC; unrounded NUMERIC;
 BEGIN
   SELECT * INTO c FROM pricing_configs
@@ -541,8 +141,119 @@ BEGIN
     'final_charge', charge);
 END $$;
 
--- Booking: Manager only, own office only. The database sets tracking ID, QR, charge and first stage.
-CREATE FUNCTION parcels_before_insert() RETURNS TRIGGER LANGUAGE PLPGSQL AS $$
+
+--
+-- Name: collection_check(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.collection_check() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM parcels p WHERE p.id = new.parcel_id AND p.crackers_shop_id = new.crackers_shop_id
+                  AND p.assigned_collector_id = new.collected_by) THEN
+    RAISE EXCEPTION 'Collection must be recorded by the assigned Collector for this shop';
+  END IF;
+  RETURN new;
+END $$;
+
+
+--
+-- Name: corrections_before_insert(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.corrections_before_insert() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  PERFORM require_admin();
+  IF app_user_id() IS NULL THEN RAISE EXCEPTION 'app.user_id is not set'; END IF;
+  SELECT COALESCE((SELECT new_charge FROM parcel_charge_corrections WHERE parcel_id = new.parcel_id ORDER BY id DESC LIMIT 1),
+                  (SELECT booked_charge FROM parcels WHERE id = new.parcel_id))
+    INTO new.old_charge;
+  RETURN new;
+END $$;
+
+
+--
+-- Name: forbid_change(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.forbid_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$ BEGIN RAISE EXCEPTION '% rows cannot be % (history is kept)', tg_table_name, lower(tg_op); END $$;
+
+
+--
+-- Name: notification_before_insert(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.notification_before_insert() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE ph VARCHAR(16);
+BEGIN
+  IF app_user_id() IS NULL OR app_role() IS DISTINCT FROM 'ADMIN' THEN
+    RAISE EXCEPTION 'Only Admin can send customer messages';
+  END IF;
+  SELECT receiver_phone INTO ph FROM parcels WHERE id = new.parcel_id;
+  new.recipient_phone := ph;
+  new.triggered_by := app_user_id();
+  RETURN new;
+END $$;
+
+
+--
+-- Name: offices_after_insert(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.offices_after_insert() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN INSERT INTO office_tracking_counters(office_id) VALUES (new.id); RETURN new; END $$;
+
+
+--
+-- Name: parcels_after_insert(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.parcels_after_insert() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  INSERT INTO parcel_status_history(parcel_id, status_id, changed_by, location_text, scanned_by_qr)
+  VALUES (new.id, new.current_status_id, new.booked_by,
+          NULLIF(CURRENT_SETTING('app.scan_location', true), ''),
+          COALESCE(CURRENT_SETTING('app.scanned', true), '') = 'true');
+  RETURN new;
+END $$;
+
+
+--
+-- Name: parcels_after_update(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.parcels_after_update() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF new.current_status_id <> old.current_status_id THEN
+    INSERT INTO parcel_status_history(parcel_id, status_id, changed_by, location_text, scanned_by_qr)
+    VALUES (new.id, new.current_status_id, app_user_id(),
+            NULLIF(CURRENT_SETTING('app.scan_location', true), ''),
+            COALESCE(CURRENT_SETTING('app.scanned', true), '') = 'true');
+  END IF;
+  RETURN new;
+END $$;
+
+
+--
+-- Name: parcels_before_insert(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.parcels_before_insert() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
 DECLARE cat parcel_categories%rowtype; rc receivers%rowtype; r record; n BIGINT;
         v_code TEXT; v_prefix TEXT; mr TEXT; mo INTEGER; s_first INTEGER;
 BEGIN
@@ -595,22 +306,15 @@ BEGIN
   new.cancelled_at := NULL; new.cancelled_by := NULL; new.cancel_reason := NULL;
   RETURN new;
 END $$;
-CREATE TRIGGER parcels_bi BEFORE INSERT ON parcels
-  FOR EACH ROW EXECUTE FUNCTION parcels_before_insert();
 
-CREATE FUNCTION parcels_after_insert() RETURNS TRIGGER LANGUAGE PLPGSQL AS $$
-BEGIN
-  INSERT INTO parcel_status_history(parcel_id, status_id, changed_by, location_text, scanned_by_qr)
-  VALUES (new.id, new.current_status_id, new.booked_by,
-          NULLIF(CURRENT_SETTING('app.scan_location', true), ''),
-          COALESCE(CURRENT_SETTING('app.scanned', true), '') = 'true');
-  RETURN new;
-END $$;
-CREATE TRIGGER parcels_ai AFTER INSERT ON parcels
-  FOR EACH ROW EXECUTE FUNCTION parcels_after_insert();
 
--- Locked after booking. Allowed: stage, collector assignment, cancellation (Manager or Admin).
-CREATE FUNCTION parcels_before_update() RETURNS TRIGGER LANGUAGE PLPGSQL AS $$
+--
+-- Name: parcels_before_update(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.parcels_before_update() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
 DECLARE keep TEXT[] := ARRAY['current_status_id','assigned_collector_id','assigned_at',
                              'cancelled_at','cancelled_by','cancel_reason','updated_at'];
         s_order INTEGER := (SELECT id FROM parcel_statuses WHERE code = 'ORDER_PLACED');
@@ -669,173 +373,2428 @@ BEGIN
   new.updated_at := now();
   RETURN new;
 END $$;
-CREATE TRIGGER parcels_bu BEFORE UPDATE ON parcels
-  FOR EACH ROW EXECUTE FUNCTION parcels_before_update();
 
-CREATE FUNCTION parcels_after_update() RETURNS TRIGGER LANGUAGE PLPGSQL AS $$
+
+--
+-- Name: require_admin(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.require_admin() RETURNS void
+    LANGUAGE plpgsql STABLE
+    AS $$
 BEGIN
-  IF new.current_status_id <> old.current_status_id THEN
-    INSERT INTO parcel_status_history(parcel_id, status_id, changed_by, location_text, scanned_by_qr)
-    VALUES (new.id, new.current_status_id, app_user_id(),
-            NULLIF(CURRENT_SETTING('app.scan_location', true), ''),
-            COALESCE(CURRENT_SETTING('app.scanned', true), '') = 'true');
+  IF app_user_id() IS NOT NULL AND app_role() IS DISTINCT FROM 'ADMIN' THEN
+    RAISE EXCEPTION 'Only Admin can change this data';
   END IF;
-  RETURN new;
 END $$;
-CREATE TRIGGER parcels_au AFTER UPDATE ON parcels
-  FOR EACH ROW EXECUTE FUNCTION parcels_after_update();
-CREATE TRIGGER parcels_nodelete BEFORE DELETE ON parcels
-  FOR EACH ROW EXECUTE FUNCTION forbid_change();
 
--- Collection: only the Collector assigned to that parcel, and only at its shop
-CREATE FUNCTION collection_check() RETURNS TRIGGER LANGUAGE PLPGSQL AS $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM parcels p WHERE p.id = new.parcel_id AND p.crackers_shop_id = new.crackers_shop_id
-                  AND p.assigned_collector_id = new.collected_by) THEN
-    RAISE EXCEPTION 'Collection must be recorded by the assigned Collector for this shop';
-  END IF;
-  RETURN new;
-END $$;
-CREATE TRIGGER collections_bi BEFORE INSERT ON collection_records
-  FOR EACH ROW EXECUTE FUNCTION collection_check();
 
--- Charge correction: Admin only. Old charge is taken from the latest known charge.
-CREATE FUNCTION corrections_before_insert() RETURNS TRIGGER LANGUAGE PLPGSQL AS $$
+--
+-- Name: set_updated_at(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.set_updated_at() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$ BEGIN new.updated_at := now(); RETURN new; END $$;
+
+
+--
+-- Name: shops_check(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.shops_check() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE r TEXT; o INTEGER;
 BEGIN
   PERFORM require_admin();
-  IF app_user_id() IS NULL THEN RAISE EXCEPTION 'app.user_id is not set'; END IF;
-  SELECT COALESCE((SELECT new_charge FROM parcel_charge_corrections WHERE parcel_id = new.parcel_id ORDER BY id DESC LIMIT 1),
-                  (SELECT booked_charge FROM parcels WHERE id = new.parcel_id))
-    INTO new.old_charge;
-  RETURN new;
-END $$;
-CREATE TRIGGER corrections_bi BEFORE INSERT ON parcel_charge_corrections
-  FOR EACH ROW EXECUTE FUNCTION corrections_before_insert();
-CREATE TRIGGER correct_nochange BEFORE UPDATE OR DELETE ON parcel_charge_corrections
-  FOR EACH ROW EXECUTE FUNCTION forbid_change();
-CREATE TRIGGER history_nochange BEFORE UPDATE OR DELETE ON parcel_status_history
-  FOR EACH ROW EXECUTE FUNCTION forbid_change();
-
-CREATE VIEW v_parcel_charges AS
-SELECT p.id AS parcel_id, p.tracking_id, p.booked_charge,
-       COALESCE((SELECT c.new_charge FROM parcel_charge_corrections c WHERE c.parcel_id = p.id ORDER BY c.id DESC LIMIT 1),
-                p.booked_charge) AS current_charge
-  FROM parcels p;
-
--- Customer messages: Admin only, always to the receiver of that parcel
-CREATE FUNCTION notification_before_insert() RETURNS TRIGGER LANGUAGE PLPGSQL AS $$
-DECLARE ph VARCHAR(16);
-BEGIN
-  IF app_user_id() IS NULL OR app_role() IS DISTINCT FROM 'ADMIN' THEN
-    RAISE EXCEPTION 'Only Admin can send customer messages';
+  SELECT ro.name, u.office_id INTO r, o FROM users u JOIN roles ro ON ro.id = u.role_id WHERE u.id = new.manager_id;
+  IF r IS DISTINCT FROM 'MANAGER' OR o IS DISTINCT FROM new.office_id THEN
+    RAISE EXCEPTION 'Shop Manager must be a Manager of the same office';
   END IF;
-  SELECT receiver_phone INTO ph FROM parcels WHERE id = new.parcel_id;
-  new.recipient_phone := ph;
-  new.triggered_by := app_user_id();
+  new.updated_at := now();
   RETURN new;
 END $$;
-CREATE TRIGGER notif_bi BEFORE INSERT ON notification_logs
-  FOR EACH ROW EXECUTE FUNCTION notification_before_insert();
-CREATE TRIGGER notif_nochange BEFORE UPDATE OR DELETE ON notification_logs
-  FOR EACH ROW EXECUTE FUNCTION forbid_change();
 
--- Each new office gets its own tracking counter
-CREATE FUNCTION offices_after_insert() RETURNS TRIGGER LANGUAGE PLPGSQL AS $$
-BEGIN INSERT INTO office_tracking_counters(office_id) VALUES (new.id); RETURN new; END $$;
-CREATE TRIGGER offices_ai AFTER INSERT ON offices
-  FOR EACH ROW EXECUTE FUNCTION offices_after_insert();
 
--- Audit. Password hashes are never copied.
-CREATE FUNCTION audit_row() RETURNS TRIGGER LANGUAGE PLPGSQL AS $$
-DECLARE o JSONB := CASE WHEN tg_op <> 'INSERT' THEN to_jsonb(old) - 'password_hash' END;
-        n JSONB := CASE WHEN tg_op <> 'DELETE' THEN to_jsonb(new) - 'password_hash' END;
-BEGIN
-  INSERT INTO audit_log(user_id, table_name, record_id, action, old_value, new_value)
-  VALUES (app_user_id(), tg_table_name, COALESCE(COALESCE(n, o)->>'id', COALESCE(n, o)->>'setting_key'), tg_op, o, n);
-  RETURN NULL;
-END $$;
-CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON users
-  FOR EACH ROW EXECUTE FUNCTION audit_row();
-CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON roles
-  FOR EACH ROW EXECUTE FUNCTION audit_row();
-CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON offices
-  FOR EACH ROW EXECUTE FUNCTION audit_row();
-CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON hubs
-  FOR EACH ROW EXECUTE FUNCTION audit_row();
-CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON crackers_shops
-  FOR EACH ROW EXECUTE FUNCTION audit_row();
-CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON receivers
-  FOR EACH ROW EXECUTE FUNCTION audit_row();
-CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON parcel_categories
-  FOR EACH ROW EXECUTE FUNCTION audit_row();
-CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON product_types
-  FOR EACH ROW EXECUTE FUNCTION audit_row();
-CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON pricing_configs
-  FOR EACH ROW EXECUTE FUNCTION audit_row();
-CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON rate_slabs
-  FOR EACH ROW EXECUTE FUNCTION audit_row();
-CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON parcel_statuses
-  FOR EACH ROW EXECUTE FUNCTION audit_row();
-CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON status_roles
-  FOR EACH ROW EXECUTE FUNCTION audit_row();
-CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON status_transitions
-  FOR EACH ROW EXECUTE FUNCTION audit_row();
-CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON message_templates
-  FOR EACH ROW EXECUTE FUNCTION audit_row();
-CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON system_settings
-  FOR EACH ROW EXECUTE FUNCTION audit_row();
-CREATE TRIGGER audit AFTER INSERT ON parcel_charge_corrections
-  FOR EACH ROW EXECUTE FUNCTION audit_row();
+--
+-- Name: users_before_write(); Type: FUNCTION; Schema: public; Owner: -
+--
 
--- =====================================================================
--- STARTING DATA (no prices, users, hubs or shops)
--- =====================================================================
-INSERT INTO roles(name) VALUES ('ADMIN'), ('MANAGER'), ('COLLECTOR');
-INSERT INTO offices(code, name) VALUES ('PER','PER Office'), ('MPT','MPT Office'), ('SPT','SPT Office');
-INSERT INTO system_settings(setting_key, setting_value) VALUES ('tracking_prefix','SVK'), ('company_name','PERAMMAN PARCEL SERVICE');
-INSERT INTO parcel_categories(name) VALUES ('Small'), ('Medium'), ('Large');
+CREATE FUNCTION public.users_before_write() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+declare rname text; mrole text; moffice int;
+begin
+  if tg_op = 'UPDATE' and app_user_id() = old.id and app_role() is distinct from 'ADMIN' then
+    if (to_jsonb(new) - 'password_hash' - 'updated_at' - 'email' - 'phone' - 'last_login_at')
+       is distinct from
+       (to_jsonb(old) - 'password_hash' - 'updated_at' - 'email' - 'phone' - 'last_login_at') then
+      raise exception 'Only Admin can change this user';
+    end if;
+  elsif tg_op = 'INSERT' or app_user_id() is not null then
+    perform require_admin();
+  end if;
+  select name into rname from roles where id = new.role_id;
+  if rname = 'ADMIN' then
+    new.office_id := null; new.manager_id := null; new.access_scope := 'ALL';
+  elsif rname = 'MANAGER' then
+    if new.office_id is null then raise exception 'Manager needs an office'; end if;
+    new.manager_id := null; new.access_scope := 'OFFICE';
+  elsif rname = 'COLLECTOR' then
+    if new.office_id is null or new.manager_id is null then
+      raise exception 'Collector needs an office and a Manager';
+    end if;
+    select r.name, m.office_id into mrole, moffice
+      from users m join roles r on r.id = m.role_id where m.id = new.manager_id;
+    if mrole is distinct from 'MANAGER' or moffice is distinct from new.office_id then
+      raise exception 'Collector''s Manager must be a Manager of the same office';
+    end if;
+    new.access_scope := 'OFFICE';
+  end if;
+  new.updated_at := now();
+  return new;
+end $$;
 
-INSERT INTO parcel_statuses(code, label, sort_order, is_final) VALUES
-  ('ORDER_PLACED',    'Order placed',                 1, false),
-  ('ASSIGNED',        'Assigned to collector',        2, false),
-  ('PACKED',          'Shop confirmed and packed',    3, false),
-  ('COLLECTED',       'Collected from shop',          4, false),
-  ('DISPATCHED',      'Dispatched (QR scanned)',      5, false),
-  ('IN_TRANSIT',      'In transit',                   6, false),
-  ('REACHED_HUB',     'Reached destination hub',      7, false),
-  ('DELIVERED_HUB',   'Delivered to hub',             8, true),
-  ('OUT_FOR_DELIVERY','Out for delivery',             9, false),
-  ('DELIVERED',       'Delivered / completed',       10, true);
 
-INSERT INTO status_roles(status_id, role_id)
-SELECT s.id, r.id FROM (VALUES
-  ('ASSIGNED','MANAGER'), ('ORDER_PLACED','MANAGER'),
-  ('PACKED','ADMIN'),
-  ('COLLECTED','COLLECTOR'), ('DISPATCHED','COLLECTOR'), ('IN_TRANSIT','COLLECTOR'),
-  ('REACHED_HUB','COLLECTOR'), ('DELIVERED_HUB','COLLECTOR'),
-  ('OUT_FOR_DELIVERY','COLLECTOR'), ('DELIVERED','COLLECTOR')) x(st, rn)
-JOIN parcel_statuses s ON s.code = x.st JOIN roles r ON r.name = x.rn;
+SET default_tablespace = '';
 
-INSERT INTO status_transitions(from_status_id, to_status_id, applies_to)
-SELECT f.id, t.id, x.ap FROM (VALUES
-  ('ORDER_PLACED','ASSIGNED','ANY'), ('ASSIGNED','PACKED','ANY'), ('PACKED','COLLECTED','ANY'),
-  ('COLLECTED','DISPATCHED','ANY'), ('DISPATCHED','IN_TRANSIT','ANY'),
-  ('IN_TRANSIT','REACHED_HUB','HUB'), ('REACHED_HUB','DELIVERED_HUB','HUB'),
-  ('IN_TRANSIT','OUT_FOR_DELIVERY','HOME'), ('OUT_FOR_DELIVERY','DELIVERED','HOME')) x(f, t, ap)
-JOIN parcel_statuses f ON f.code = x.f JOIN parcel_statuses t ON t.code = x.t;
+SET default_table_access_method = heap;
 
--- =====================================================================
--- COMMENTS (only where the rule is not obvious from the name)
--- =====================================================================
-COMMENT ON TABLE users IS 'One role per person. Deactivate, never delete: business rows reference users.';
-COMMENT ON column users.manager_id IS 'Collectors only: the Manager they are listed under.';
-COMMENT ON TABLE crackers_shops IS 'Shops registered by Admin. Each shop has exactly one Manager.';
-COMMENT ON TABLE parcels IS 'Locked after booking, except stage, Collector and cancellation.';
-COMMENT ON column parcels.destination_type IS 'HUB = another district hub. HOME = Chennai door delivery by the Collector.';
-COMMENT ON column parcels.distance_km IS 'PENDING CLIENT: how distance is entered or derived.';
-COMMENT ON column parcels.booked_charge IS 'Set by the database at booking. Later changes go to parcel_charge_corrections.';
-COMMENT ON TABLE parcel_status_history IS 'Every stage change with who and when. Never edited or deleted.';
-COMMENT ON TABLE status_transitions IS 'applies_to limits a move to HUB or HOME parcels.';
-COMMENT ON TABLE notification_logs IS 'Customer messages. Admin only. Always sent to the parcel receiver.';
+--
+-- Name: audit_log; Type: TABLE; Schema: public; Owner: -
+--
 
-COMMIT;
+CREATE TABLE public.audit_log (
+    id bigint NOT NULL,
+    user_id integer,
+    table_name character varying(60) NOT NULL,
+    record_id character varying(40),
+    action character varying(6) NOT NULL,
+    old_value jsonb,
+    new_value jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT audit_log_action_check CHECK (((action)::text = ANY (ARRAY[('INSERT'::character varying)::text, ('UPDATE'::character varying)::text, ('DELETE'::character varying)::text])))
+);
+
+
+--
+-- Name: audit_log_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.audit_log ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.audit_log_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: collection_records; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.collection_records (
+    id bigint NOT NULL,
+    parcel_id bigint NOT NULL,
+    crackers_shop_id integer NOT NULL,
+    collected_by integer NOT NULL,
+    responsible_person character varying(100),
+    remarks character varying(300),
+    collected_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: collection_records_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.collection_records ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.collection_records_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: crackers_shops; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.crackers_shops (
+    id integer NOT NULL,
+    shop_code character varying(20) NOT NULL,
+    office_id integer NOT NULL,
+    manager_id integer NOT NULL,
+    name character varying(100) NOT NULL,
+    owner_name character varying(100),
+    phone character varying(16),
+    address character varying(300),
+    pickup_from time without time zone,
+    pickup_to time without time zone,
+    verification_status character varying(8) DEFAULT 'PENDING'::character varying NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT crackers_shops_check CHECK (((pickup_to IS NULL) OR (pickup_from IS NULL) OR (pickup_to > pickup_from))),
+    CONSTRAINT crackers_shops_name_check CHECK ((btrim((name)::text) <> ''::text)),
+    CONSTRAINT crackers_shops_phone_check CHECK (((phone)::text ~ '^\+91[6-9][0-9]{9}$'::text)),
+    CONSTRAINT crackers_shops_shop_code_check CHECK (((shop_code)::text ~ '^SHP-[A-Z]{3}-[0-9]{2,6}$'::text)),
+    CONSTRAINT crackers_shops_verification_status_check CHECK (((verification_status)::text = ANY (ARRAY[('PENDING'::character varying)::text, ('VERIFIED'::character varying)::text])))
+);
+
+
+--
+-- Name: TABLE crackers_shops; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.crackers_shops IS 'Shops registered by Admin. Each shop has exactly one Manager.';
+
+
+--
+-- Name: crackers_shops_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.crackers_shops ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.crackers_shops_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: device_tokens; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.device_tokens (
+    id integer NOT NULL,
+    user_id integer NOT NULL,
+    push_token character varying(256) NOT NULL,
+    platform character varying(7) NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT device_tokens_platform_check CHECK (((platform)::text = ANY (ARRAY[('ANDROID'::character varying)::text, ('IOS'::character varying)::text, ('WEB'::character varying)::text])))
+);
+
+
+--
+-- Name: device_tokens_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.device_tokens ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.device_tokens_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: hubs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hubs (
+    id integer NOT NULL,
+    name character varying(100) NOT NULL,
+    address character varying(300),
+    phone character varying(16),
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    location character varying(100) DEFAULT ''::character varying NOT NULL,
+    CONSTRAINT hubs_name_check CHECK ((btrim((name)::text) <> ''::text)),
+    CONSTRAINT hubs_phone_check CHECK (((phone)::text ~ '^\+91[6-9][0-9]{9}$'::text))
+);
+
+
+--
+-- Name: hubs_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.hubs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.hubs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: message_templates; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.message_templates (
+    id integer NOT NULL,
+    name character varying(60) NOT NULL,
+    status_id integer NOT NULL,
+    channel character varying(8) NOT NULL,
+    body character varying(600) NOT NULL,
+    include_tracking_id boolean DEFAULT false NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    manager_label character varying(120) DEFAULT ''::character varying NOT NULL,
+    trigger_events jsonb DEFAULT '[]'::jsonb NOT NULL,
+    CONSTRAINT message_templates_body_check CHECK ((btrim((body)::text) <> ''::text)),
+    CONSTRAINT message_templates_channel_check CHECK (((channel)::text = ANY (ARRAY[('SMS'::character varying)::text, ('WHATSAPP'::character varying)::text]))),
+    CONSTRAINT message_templates_name_check CHECK ((btrim((name)::text) <> ''::text))
+);
+
+
+--
+-- Name: message_templates_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.message_templates ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.message_templates_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: notification_logs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.notification_logs (
+    id bigint NOT NULL,
+    parcel_id bigint NOT NULL,
+    template_id integer NOT NULL,
+    triggered_by integer NOT NULL,
+    recipient_phone character varying(16) NOT NULL,
+    message_text character varying(800) NOT NULL,
+    delivery_status character varying(7) DEFAULT 'PENDING'::character varying NOT NULL,
+    sent_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT notification_logs_delivery_status_check CHECK (((delivery_status)::text = ANY (ARRAY[('PENDING'::character varying)::text, ('SENT'::character varying)::text, ('FAILED'::character varying)::text])))
+);
+
+
+--
+-- Name: TABLE notification_logs; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.notification_logs IS 'Customer messages. Admin only. Always sent to the parcel receiver.';
+
+
+--
+-- Name: notification_logs_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.notification_logs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.notification_logs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: notifications; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.notifications (
+    id bigint NOT NULL,
+    user_id integer NOT NULL,
+    title character varying(120) NOT NULL,
+    body character varying(400),
+    is_read boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    target_role character varying(20),
+    category character varying(30) DEFAULT 'info'::character varying NOT NULL,
+    parcel_tracking_id character varying(24)
+);
+
+
+--
+-- Name: notifications_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.notifications ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.notifications_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: office_tracking_counters; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.office_tracking_counters (
+    office_id integer NOT NULL,
+    last_number bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT office_tracking_counters_last_number_check CHECK ((last_number >= 0))
+);
+
+
+--
+-- Name: offices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.offices (
+    id integer NOT NULL,
+    code character varying(20) NOT NULL,
+    name character varying(100) NOT NULL,
+    address character varying(300),
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    phone character varying(30) DEFAULT '+91 98421 00000'::character varying NOT NULL,
+    email character varying(320) DEFAULT 'branch@perammanparcel.in'::character varying NOT NULL,
+    city character varying(80) DEFAULT 'Sivakasi'::character varying NOT NULL,
+    pincode character varying(12) DEFAULT '626123'::character varying NOT NULL,
+    operating_hours character varying(60) DEFAULT '08:00 AM – 09:00 PM'::character varying NOT NULL,
+    CONSTRAINT offices_code_check CHECK (((code)::text ~ '^[A-Z0-9_]{2,20}$'::text)),
+    CONSTRAINT offices_name_check CHECK ((btrim((name)::text) <> ''::text))
+);
+
+
+--
+-- Name: offices_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.offices ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.offices_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: parcel_categories; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.parcel_categories (
+    id integer NOT NULL,
+    name character varying(20) NOT NULL,
+    max_length_cm numeric(7,2),
+    max_width_cm numeric(7,2),
+    max_height_cm numeric(7,2),
+    max_weight_kg numeric(8,3),
+    is_active boolean DEFAULT true NOT NULL,
+    CONSTRAINT parcel_categories_max_height_cm_check CHECK ((max_height_cm > (0)::numeric)),
+    CONSTRAINT parcel_categories_max_length_cm_check CHECK ((max_length_cm > (0)::numeric)),
+    CONSTRAINT parcel_categories_max_weight_kg_check CHECK ((max_weight_kg > (0)::numeric)),
+    CONSTRAINT parcel_categories_max_width_cm_check CHECK ((max_width_cm > (0)::numeric)),
+    CONSTRAINT parcel_categories_name_check CHECK ((btrim((name)::text) <> ''::text))
+);
+
+
+--
+-- Name: parcel_categories_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.parcel_categories ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.parcel_categories_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: parcel_charge_corrections; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.parcel_charge_corrections (
+    id bigint NOT NULL,
+    parcel_id bigint NOT NULL,
+    old_charge numeric(10,2) NOT NULL,
+    new_charge numeric(10,2) NOT NULL,
+    reason character varying(300) NOT NULL,
+    corrected_by integer NOT NULL,
+    corrected_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT parcel_charge_corrections_check CHECK ((new_charge <> old_charge)),
+    CONSTRAINT parcel_charge_corrections_new_charge_check CHECK ((new_charge >= (0)::numeric)),
+    CONSTRAINT parcel_charge_corrections_old_charge_check CHECK ((old_charge >= (0)::numeric)),
+    CONSTRAINT parcel_charge_corrections_reason_check CHECK ((btrim((reason)::text) <> ''::text))
+);
+
+
+--
+-- Name: parcel_charge_corrections_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.parcel_charge_corrections ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.parcel_charge_corrections_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: parcel_status_history; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.parcel_status_history (
+    id bigint NOT NULL,
+    parcel_id bigint NOT NULL,
+    status_id integer NOT NULL,
+    changed_by integer NOT NULL,
+    location_text character varying(120),
+    scanned_by_qr boolean DEFAULT false NOT NULL,
+    remarks character varying(300),
+    changed_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE parcel_status_history; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.parcel_status_history IS 'Every stage change with who and when. Never edited or deleted.';
+
+
+--
+-- Name: parcel_status_history_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.parcel_status_history ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.parcel_status_history_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: parcel_statuses; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.parcel_statuses (
+    id integer NOT NULL,
+    code character varying(30) NOT NULL,
+    label character varying(60) NOT NULL,
+    sort_order integer DEFAULT 0 NOT NULL,
+    is_final boolean DEFAULT false NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    CONSTRAINT parcel_statuses_code_check CHECK (((code)::text ~ '^[A-Z_]+$'::text))
+);
+
+
+--
+-- Name: parcel_statuses_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.parcel_statuses ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.parcel_statuses_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: parcels; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.parcels (
+    id bigint NOT NULL,
+    tracking_id character varying(24) NOT NULL,
+    qr_code uuid DEFAULT gen_random_uuid() NOT NULL,
+    office_id integer NOT NULL,
+    entry_type character varying(12) NOT NULL,
+    destination_type character varying(4) NOT NULL,
+    booked_by integer NOT NULL,
+    crackers_shop_id integer,
+    hub_id integer,
+    receiver_id integer,
+    product_type_id integer NOT NULL,
+    category_id integer NOT NULL,
+    pricing_config_id integer NOT NULL,
+    rate_slab_id integer NOT NULL,
+    current_status_id integer NOT NULL,
+    assigned_collector_id integer,
+    cancelled_by integer,
+    sender_name character varying(100) NOT NULL,
+    sender_phone character varying(16) NOT NULL,
+    receiver_name character varying(100) NOT NULL,
+    receiver_phone character varying(16) NOT NULL,
+    delivery_address character varying(300),
+    description character varying(300),
+    quantity smallint DEFAULT 1 NOT NULL,
+    length_cm numeric(7,2) NOT NULL,
+    width_cm numeric(7,2) NOT NULL,
+    height_cm numeric(7,2) NOT NULL,
+    weight_kg numeric(8,3) NOT NULL,
+    distance_km numeric(8,2) NOT NULL,
+    chargeable_weight_kg numeric(8,3) NOT NULL,
+    booked_charge numeric(10,2) NOT NULL,
+    additional_charge numeric(10,2) DEFAULT 0 NOT NULL,
+    price_breakdown jsonb NOT NULL,
+    assigned_at timestamp with time zone,
+    cancelled_at timestamp with time zone,
+    cancel_reason character varying(200),
+    booked_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT parcels_additional_charge_check CHECK ((additional_charge >= (0)::numeric)),
+    CONSTRAINT parcels_booked_charge_check CHECK ((booked_charge >= (0)::numeric)),
+    CONSTRAINT parcels_check CHECK (((assigned_collector_id IS NULL) = (assigned_at IS NULL))),
+    CONSTRAINT parcels_check1 CHECK (((cancelled_at IS NULL) = (cancelled_by IS NULL))),
+    CONSTRAINT parcels_check2 CHECK (((((destination_type)::text = 'HUB'::text) AND (hub_id IS NOT NULL)) OR (((destination_type)::text = 'HOME'::text) AND (hub_id IS NULL) AND (delivery_address IS NOT NULL)))),
+    CONSTRAINT parcels_check3 CHECK ((((entry_type)::text = 'OFFICE_ENTRY'::text) OR (crackers_shop_id IS NOT NULL))),
+    CONSTRAINT parcels_destination_type_check CHECK (((destination_type)::text = ANY (ARRAY[('HUB'::character varying)::text, ('HOME'::character varying)::text]))),
+    CONSTRAINT parcels_distance_km_check CHECK ((distance_km >= (0)::numeric)),
+    CONSTRAINT parcels_entry_type_check CHECK (((entry_type)::text = ANY (ARRAY[('OFFICE_ENTRY'::character varying)::text, ('SHOP_PICKUP'::character varying)::text]))),
+    CONSTRAINT parcels_height_cm_check CHECK ((height_cm > (0)::numeric)),
+    CONSTRAINT parcels_length_cm_check CHECK ((length_cm > (0)::numeric)),
+    CONSTRAINT parcels_quantity_check CHECK ((quantity > 0)),
+    CONSTRAINT parcels_receiver_name_check CHECK ((btrim((receiver_name)::text) <> ''::text)),
+    CONSTRAINT parcels_receiver_phone_check CHECK (((receiver_phone)::text ~ '^\+91[6-9][0-9]{9}$'::text)),
+    CONSTRAINT parcels_sender_name_check CHECK ((btrim((sender_name)::text) <> ''::text)),
+    CONSTRAINT parcels_sender_phone_check CHECK (((sender_phone)::text ~ '^\+91[6-9][0-9]{9}$'::text)),
+    CONSTRAINT parcels_weight_kg_check CHECK ((weight_kg > (0)::numeric)),
+    CONSTRAINT parcels_width_cm_check CHECK ((width_cm > (0)::numeric))
+);
+
+
+--
+-- Name: TABLE parcels; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.parcels IS 'Locked after booking, except stage, Collector and cancellation.';
+
+
+--
+-- Name: COLUMN parcels.destination_type; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.parcels.destination_type IS 'HUB = another district hub. HOME = Chennai door delivery by the Collector.';
+
+
+--
+-- Name: COLUMN parcels.distance_km; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.parcels.distance_km IS 'PENDING CLIENT: how distance is entered or derived.';
+
+
+--
+-- Name: COLUMN parcels.booked_charge; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.parcels.booked_charge IS 'Set by the database at booking. Later changes go to parcel_charge_corrections.';
+
+
+--
+-- Name: parcels_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.parcels ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.parcels_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: password_reset_otps; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.password_reset_otps (
+    id bigint NOT NULL,
+    user_id integer NOT NULL,
+    channel character varying(5) NOT NULL,
+    code_hash character(64) NOT NULL,
+    attempts smallint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    used_at timestamp with time zone,
+    CONSTRAINT password_reset_otps_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT password_reset_otps_channel_check CHECK (((channel)::text = ANY (ARRAY[('EMAIL'::character varying)::text, ('SMS'::character varying)::text]))),
+    CONSTRAINT password_reset_otps_check CHECK ((expires_at > created_at)),
+    CONSTRAINT password_reset_otps_code_hash_check CHECK ((code_hash ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: password_reset_otps_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.password_reset_otps ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.password_reset_otps_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: permissions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.permissions (
+    id integer NOT NULL,
+    code character varying(60) NOT NULL,
+    description character varying(200)
+);
+
+
+--
+-- Name: permissions_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.permissions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.permissions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: pricing_configs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.pricing_configs (
+    id integer NOT NULL,
+    name character varying(100) NOT NULL,
+    effective_from date NOT NULL,
+    effective_to date,
+    volumetric_divisor numeric(8,2),
+    rounding_mode character varying(7) DEFAULT 'NEAREST'::character varying NOT NULL,
+    rounding_step numeric(6,2) DEFAULT 1 NOT NULL,
+    created_by integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    collection_charge numeric(10,2) DEFAULT 30 NOT NULL,
+    CONSTRAINT pricing_configs_check CHECK (((effective_to IS NULL) OR (effective_to >= effective_from))),
+    CONSTRAINT pricing_configs_collection_charge_check CHECK ((collection_charge >= (0)::numeric)),
+    CONSTRAINT pricing_configs_name_check CHECK ((btrim((name)::text) <> ''::text)),
+    CONSTRAINT pricing_configs_rounding_mode_check CHECK (((rounding_mode)::text = ANY (ARRAY[('NEAREST'::character varying)::text, ('UP'::character varying)::text, ('DOWN'::character varying)::text]))),
+    CONSTRAINT pricing_configs_rounding_step_check CHECK ((rounding_step > (0)::numeric)),
+    CONSTRAINT pricing_configs_volumetric_divisor_check CHECK ((volumetric_divisor > (0)::numeric))
+);
+
+
+--
+-- Name: pricing_configs_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.pricing_configs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.pricing_configs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: product_types; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.product_types (
+    id integer NOT NULL,
+    name character varying(60) NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    CONSTRAINT product_types_name_check CHECK ((btrim((name)::text) <> ''::text))
+);
+
+
+--
+-- Name: product_types_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.product_types ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.product_types_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: rate_slabs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.rate_slabs (
+    id integer NOT NULL,
+    pricing_config_id integer NOT NULL,
+    category_id integer,
+    min_distance_km numeric(8,2) DEFAULT 0 NOT NULL,
+    max_distance_km numeric(8,2),
+    min_weight_kg numeric(8,3) DEFAULT 0 NOT NULL,
+    max_weight_kg numeric(8,3),
+    base_charge numeric(10,2) DEFAULT 0 NOT NULL,
+    per_kg numeric(10,4) DEFAULT 0 NOT NULL,
+    per_km numeric(10,4) DEFAULT 0 NOT NULL,
+    per_kg_km numeric(10,6) DEFAULT 0 NOT NULL,
+    minimum_charge numeric(10,2) DEFAULT 0 NOT NULL,
+    CONSTRAINT rate_slabs_base_charge_check CHECK ((base_charge >= (0)::numeric)),
+    CONSTRAINT rate_slabs_check CHECK (((max_distance_km IS NULL) OR (max_distance_km > min_distance_km))),
+    CONSTRAINT rate_slabs_check1 CHECK (((max_weight_kg IS NULL) OR (max_weight_kg > min_weight_kg))),
+    CONSTRAINT rate_slabs_min_distance_km_check CHECK ((min_distance_km >= (0)::numeric)),
+    CONSTRAINT rate_slabs_min_weight_kg_check CHECK ((min_weight_kg >= (0)::numeric)),
+    CONSTRAINT rate_slabs_minimum_charge_check CHECK ((minimum_charge >= (0)::numeric)),
+    CONSTRAINT rate_slabs_per_kg_check CHECK ((per_kg >= (0)::numeric)),
+    CONSTRAINT rate_slabs_per_kg_km_check CHECK ((per_kg_km >= (0)::numeric)),
+    CONSTRAINT rate_slabs_per_km_check CHECK ((per_km >= (0)::numeric))
+);
+
+
+--
+-- Name: rate_slabs_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.rate_slabs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.rate_slabs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: receivers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.receivers (
+    id integer NOT NULL,
+    full_name character varying(100) NOT NULL,
+    phone character varying(16) NOT NULL,
+    address character varying(300),
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT receivers_full_name_check CHECK ((btrim((full_name)::text) <> ''::text)),
+    CONSTRAINT receivers_phone_check CHECK (((phone)::text ~ '^\+91[6-9][0-9]{9}$'::text))
+);
+
+
+--
+-- Name: receivers_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.receivers ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.receivers_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: refresh_tokens; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.refresh_tokens (
+    id bigint NOT NULL,
+    user_id integer NOT NULL,
+    token_hash character(64) NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone,
+    CONSTRAINT refresh_tokens_check CHECK ((expires_at > created_at)),
+    CONSTRAINT refresh_tokens_token_hash_check CHECK ((token_hash ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: refresh_tokens_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.refresh_tokens ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.refresh_tokens_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: role_permissions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.role_permissions (
+    role_id integer NOT NULL,
+    permission_id integer NOT NULL
+);
+
+
+--
+-- Name: roles; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.roles (
+    id integer NOT NULL,
+    name character varying(50) NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: roles_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.roles ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.roles_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: status_roles; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.status_roles (
+    status_id integer NOT NULL,
+    role_id integer NOT NULL
+);
+
+
+--
+-- Name: status_transitions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.status_transitions (
+    from_status_id integer NOT NULL,
+    to_status_id integer NOT NULL,
+    applies_to character varying(4) DEFAULT 'ANY'::character varying NOT NULL,
+    CONSTRAINT status_transitions_applies_to_check CHECK (((applies_to)::text = ANY (ARRAY[('ANY'::character varying)::text, ('HUB'::character varying)::text, ('HOME'::character varying)::text]))),
+    CONSTRAINT status_transitions_check CHECK ((from_status_id <> to_status_id))
+);
+
+
+--
+-- Name: TABLE status_transitions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.status_transitions IS 'applies_to limits a move to HUB or HOME parcels.';
+
+
+--
+-- Name: system_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.system_settings (
+    setting_key character varying(60) NOT NULL,
+    setting_value character varying(500) NOT NULL,
+    updated_by integer,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: users; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.users (
+    id integer NOT NULL,
+    role_id integer NOT NULL,
+    office_id integer,
+    manager_id integer,
+    login_id character varying(40) NOT NULL,
+    email character varying(320),
+    phone character varying(16) NOT NULL,
+    full_name character varying(100) NOT NULL,
+    password_hash character varying(255) NOT NULL,
+    access_scope character varying(6) DEFAULT 'OFFICE'::character varying NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    assigned_shop_name character varying(120),
+    last_login_at timestamp with time zone,
+    CONSTRAINT users_access_scope_check CHECK (((access_scope)::text = ANY (ARRAY[('ALL'::character varying)::text, ('OFFICE'::character varying)::text]))),
+    CONSTRAINT users_check CHECK (((manager_id IS NULL) OR (manager_id <> id))),
+    CONSTRAINT users_email_check CHECK (((email IS NULL) OR ((email)::text ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$'::text))),
+    CONSTRAINT users_full_name_check CHECK ((btrim((full_name)::text) <> ''::text)),
+    CONSTRAINT users_login_id_check CHECK (((login_id)::text ~ '^[A-Za-z0-9_.]{3,40}$'::text)),
+    CONSTRAINT users_phone_check CHECK (((phone)::text ~ '^\+91[6-9][0-9]{9}$'::text))
+);
+
+
+--
+-- Name: TABLE users; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.users IS 'One role per person. Deactivate, never delete: business rows reference users.';
+
+
+--
+-- Name: COLUMN users.manager_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.users.manager_id IS 'Collectors only: the Manager they are listed under.';
+
+
+--
+-- Name: users_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.users ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.users_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: v_parcel_charges; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.v_parcel_charges AS
+ SELECT id AS parcel_id,
+    tracking_id,
+    booked_charge,
+    COALESCE(( SELECT c.new_charge
+           FROM public.parcel_charge_corrections c
+          WHERE (c.parcel_id = p.id)
+          ORDER BY c.id DESC
+         LIMIT 1), booked_charge) AS current_charge
+   FROM public.parcels p;
+
+
+--
+-- Name: audit_log audit_log_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audit_log
+    ADD CONSTRAINT audit_log_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: collection_records collection_records_parcel_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.collection_records
+    ADD CONSTRAINT collection_records_parcel_id_key UNIQUE (parcel_id);
+
+
+--
+-- Name: collection_records collection_records_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.collection_records
+    ADD CONSTRAINT collection_records_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: crackers_shops crackers_shops_office_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crackers_shops
+    ADD CONSTRAINT crackers_shops_office_id_name_key UNIQUE (office_id, name);
+
+
+--
+-- Name: crackers_shops crackers_shops_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crackers_shops
+    ADD CONSTRAINT crackers_shops_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: crackers_shops crackers_shops_shop_code_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crackers_shops
+    ADD CONSTRAINT crackers_shops_shop_code_key UNIQUE (shop_code);
+
+
+--
+-- Name: device_tokens device_tokens_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.device_tokens
+    ADD CONSTRAINT device_tokens_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: device_tokens device_tokens_push_token_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.device_tokens
+    ADD CONSTRAINT device_tokens_push_token_key UNIQUE (push_token);
+
+
+--
+-- Name: hubs hubs_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hubs
+    ADD CONSTRAINT hubs_name_key UNIQUE (name);
+
+
+--
+-- Name: hubs hubs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hubs
+    ADD CONSTRAINT hubs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: message_templates message_templates_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.message_templates
+    ADD CONSTRAINT message_templates_name_key UNIQUE (name);
+
+
+--
+-- Name: message_templates message_templates_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.message_templates
+    ADD CONSTRAINT message_templates_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: notification_logs notification_logs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.notification_logs
+    ADD CONSTRAINT notification_logs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: notifications notifications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.notifications
+    ADD CONSTRAINT notifications_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: office_tracking_counters office_tracking_counters_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.office_tracking_counters
+    ADD CONSTRAINT office_tracking_counters_pkey PRIMARY KEY (office_id);
+
+
+--
+-- Name: offices offices_code_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.offices
+    ADD CONSTRAINT offices_code_key UNIQUE (code);
+
+
+--
+-- Name: offices offices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.offices
+    ADD CONSTRAINT offices_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: parcel_categories parcel_categories_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcel_categories
+    ADD CONSTRAINT parcel_categories_name_key UNIQUE (name);
+
+
+--
+-- Name: parcel_categories parcel_categories_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcel_categories
+    ADD CONSTRAINT parcel_categories_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: parcel_charge_corrections parcel_charge_corrections_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcel_charge_corrections
+    ADD CONSTRAINT parcel_charge_corrections_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: parcel_status_history parcel_status_history_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcel_status_history
+    ADD CONSTRAINT parcel_status_history_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: parcel_statuses parcel_statuses_code_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcel_statuses
+    ADD CONSTRAINT parcel_statuses_code_key UNIQUE (code);
+
+
+--
+-- Name: parcel_statuses parcel_statuses_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcel_statuses
+    ADD CONSTRAINT parcel_statuses_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: parcels parcels_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcels
+    ADD CONSTRAINT parcels_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: parcels parcels_qr_code_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcels
+    ADD CONSTRAINT parcels_qr_code_key UNIQUE (qr_code);
+
+
+--
+-- Name: parcels parcels_tracking_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcels
+    ADD CONSTRAINT parcels_tracking_id_key UNIQUE (tracking_id);
+
+
+--
+-- Name: password_reset_otps password_reset_otps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.password_reset_otps
+    ADD CONSTRAINT password_reset_otps_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: permissions permissions_code_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.permissions
+    ADD CONSTRAINT permissions_code_key UNIQUE (code);
+
+
+--
+-- Name: permissions permissions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.permissions
+    ADD CONSTRAINT permissions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: pricing_configs pricing_configs_daterange_excl; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pricing_configs
+    ADD CONSTRAINT pricing_configs_daterange_excl EXCLUDE USING gist (daterange(effective_from, effective_to, '[]'::text) WITH &&);
+
+
+--
+-- Name: pricing_configs pricing_configs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pricing_configs
+    ADD CONSTRAINT pricing_configs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: product_types product_types_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_types
+    ADD CONSTRAINT product_types_name_key UNIQUE (name);
+
+
+--
+-- Name: product_types product_types_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_types
+    ADD CONSTRAINT product_types_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: rate_slabs rate_slabs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rate_slabs
+    ADD CONSTRAINT rate_slabs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: rate_slabs rate_slabs_pricing_config_id_coalesce_numrange_numrange1_excl; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rate_slabs
+    ADD CONSTRAINT rate_slabs_pricing_config_id_coalesce_numrange_numrange1_excl EXCLUDE USING gist (pricing_config_id WITH =, COALESCE(category_id, 0) WITH =, numrange(min_distance_km, max_distance_km, '[)'::text) WITH &&, numrange(min_weight_kg, max_weight_kg, '[)'::text) WITH &&);
+
+
+--
+-- Name: receivers receivers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.receivers
+    ADD CONSTRAINT receivers_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: refresh_tokens refresh_tokens_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.refresh_tokens
+    ADD CONSTRAINT refresh_tokens_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: refresh_tokens refresh_tokens_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.refresh_tokens
+    ADD CONSTRAINT refresh_tokens_token_hash_key UNIQUE (token_hash);
+
+
+--
+-- Name: role_permissions role_permissions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.role_permissions
+    ADD CONSTRAINT role_permissions_pkey PRIMARY KEY (role_id, permission_id);
+
+
+--
+-- Name: roles roles_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.roles
+    ADD CONSTRAINT roles_name_key UNIQUE (name);
+
+
+--
+-- Name: roles roles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.roles
+    ADD CONSTRAINT roles_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: status_roles status_roles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.status_roles
+    ADD CONSTRAINT status_roles_pkey PRIMARY KEY (status_id, role_id);
+
+
+--
+-- Name: status_transitions status_transitions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.status_transitions
+    ADD CONSTRAINT status_transitions_pkey PRIMARY KEY (from_status_id, to_status_id);
+
+
+--
+-- Name: system_settings system_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.system_settings
+    ADD CONSTRAINT system_settings_pkey PRIMARY KEY (setting_key);
+
+
+--
+-- Name: users users_email_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.users
+    ADD CONSTRAINT users_email_key UNIQUE (email);
+
+
+--
+-- Name: users users_login_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.users
+    ADD CONSTRAINT users_login_id_key UNIQUE (login_id);
+
+
+--
+-- Name: users users_phone_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.users
+    ADD CONSTRAINT users_phone_key UNIQUE (phone);
+
+
+--
+-- Name: users users_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.users
+    ADD CONSTRAINT users_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: audit_log_created_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_log_created_at_idx ON public.audit_log USING btree (created_at DESC);
+
+
+--
+-- Name: audit_log_table_name_record_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_log_table_name_record_id_idx ON public.audit_log USING btree (table_name, record_id);
+
+
+--
+-- Name: audit_log_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_log_user_id_idx ON public.audit_log USING btree (user_id);
+
+
+--
+-- Name: collection_records_collected_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX collection_records_collected_by_idx ON public.collection_records USING btree (collected_by);
+
+
+--
+-- Name: collection_records_crackers_shop_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX collection_records_crackers_shop_id_idx ON public.collection_records USING btree (crackers_shop_id);
+
+
+--
+-- Name: crackers_shops_manager_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX crackers_shops_manager_id_idx ON public.crackers_shops USING btree (manager_id);
+
+
+--
+-- Name: crackers_shops_office_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX crackers_shops_office_id_idx ON public.crackers_shops USING btree (office_id);
+
+
+--
+-- Name: device_tokens_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX device_tokens_user_id_idx ON public.device_tokens USING btree (user_id);
+
+
+--
+-- Name: message_templates_status_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX message_templates_status_id_idx ON public.message_templates USING btree (status_id);
+
+
+--
+-- Name: notification_logs_parcel_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX notification_logs_parcel_id_idx ON public.notification_logs USING btree (parcel_id);
+
+
+--
+-- Name: notification_logs_template_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX notification_logs_template_id_idx ON public.notification_logs USING btree (template_id);
+
+
+--
+-- Name: notification_logs_triggered_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX notification_logs_triggered_by_idx ON public.notification_logs USING btree (triggered_by);
+
+
+--
+-- Name: notifications_user_id_is_read_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX notifications_user_id_is_read_idx ON public.notifications USING btree (user_id, is_read);
+
+
+--
+-- Name: parcel_charge_corrections_corrected_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcel_charge_corrections_corrected_by_idx ON public.parcel_charge_corrections USING btree (corrected_by);
+
+
+--
+-- Name: parcel_charge_corrections_parcel_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcel_charge_corrections_parcel_id_idx ON public.parcel_charge_corrections USING btree (parcel_id);
+
+
+--
+-- Name: parcel_status_history_changed_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcel_status_history_changed_by_idx ON public.parcel_status_history USING btree (changed_by);
+
+
+--
+-- Name: parcel_status_history_parcel_id_changed_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcel_status_history_parcel_id_changed_at_idx ON public.parcel_status_history USING btree (parcel_id, changed_at);
+
+
+--
+-- Name: parcel_status_history_status_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcel_status_history_status_id_idx ON public.parcel_status_history USING btree (status_id);
+
+
+--
+-- Name: parcels_assigned_collector_id_current_status_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcels_assigned_collector_id_current_status_id_idx ON public.parcels USING btree (assigned_collector_id, current_status_id);
+
+
+--
+-- Name: parcels_booked_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcels_booked_by_idx ON public.parcels USING btree (booked_by);
+
+
+--
+-- Name: parcels_cancelled_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcels_cancelled_by_idx ON public.parcels USING btree (cancelled_by);
+
+
+--
+-- Name: parcels_category_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcels_category_id_idx ON public.parcels USING btree (category_id);
+
+
+--
+-- Name: parcels_crackers_shop_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcels_crackers_shop_id_idx ON public.parcels USING btree (crackers_shop_id);
+
+
+--
+-- Name: parcels_current_status_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcels_current_status_id_idx ON public.parcels USING btree (current_status_id);
+
+
+--
+-- Name: parcels_hub_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcels_hub_id_idx ON public.parcels USING btree (hub_id);
+
+
+--
+-- Name: parcels_office_id_booked_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcels_office_id_booked_at_idx ON public.parcels USING btree (office_id, booked_at DESC);
+
+
+--
+-- Name: parcels_office_id_current_status_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcels_office_id_current_status_id_idx ON public.parcels USING btree (office_id, current_status_id);
+
+
+--
+-- Name: parcels_pricing_config_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcels_pricing_config_id_idx ON public.parcels USING btree (pricing_config_id);
+
+
+--
+-- Name: parcels_product_type_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcels_product_type_id_idx ON public.parcels USING btree (product_type_id);
+
+
+--
+-- Name: parcels_rate_slab_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcels_rate_slab_id_idx ON public.parcels USING btree (rate_slab_id);
+
+
+--
+-- Name: parcels_receiver_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcels_receiver_id_idx ON public.parcels USING btree (receiver_id);
+
+
+--
+-- Name: parcels_receiver_phone_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcels_receiver_phone_idx ON public.parcels USING btree (receiver_phone);
+
+
+--
+-- Name: parcels_sender_phone_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX parcels_sender_phone_idx ON public.parcels USING btree (sender_phone);
+
+
+--
+-- Name: password_reset_otps_user_id_created_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX password_reset_otps_user_id_created_at_idx ON public.password_reset_otps USING btree (user_id, created_at DESC);
+
+
+--
+-- Name: pricing_configs_created_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX pricing_configs_created_by_idx ON public.pricing_configs USING btree (created_by);
+
+
+--
+-- Name: rate_slabs_category_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX rate_slabs_category_id_idx ON public.rate_slabs USING btree (category_id);
+
+
+--
+-- Name: rate_slabs_pricing_config_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX rate_slabs_pricing_config_id_idx ON public.rate_slabs USING btree (pricing_config_id);
+
+
+--
+-- Name: receivers_phone_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX receivers_phone_idx ON public.receivers USING btree (phone);
+
+
+--
+-- Name: refresh_tokens_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX refresh_tokens_user_id_idx ON public.refresh_tokens USING btree (user_id);
+
+
+--
+-- Name: role_permissions_permission_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX role_permissions_permission_id_idx ON public.role_permissions USING btree (permission_id);
+
+
+--
+-- Name: status_roles_role_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX status_roles_role_id_idx ON public.status_roles USING btree (role_id);
+
+
+--
+-- Name: status_transitions_to_status_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX status_transitions_to_status_id_idx ON public.status_transitions USING btree (to_status_id);
+
+
+--
+-- Name: system_settings_updated_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX system_settings_updated_by_idx ON public.system_settings USING btree (updated_by);
+
+
+--
+-- Name: users_manager_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX users_manager_id_idx ON public.users USING btree (manager_id);
+
+
+--
+-- Name: users_office_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX users_office_id_idx ON public.users USING btree (office_id);
+
+
+--
+-- Name: users_role_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX users_role_id_idx ON public.users USING btree (role_id);
+
+
+--
+-- Name: crackers_shops audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.crackers_shops FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
+
+--
+-- Name: hubs audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.hubs FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
+
+--
+-- Name: message_templates audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.message_templates FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
+
+--
+-- Name: offices audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.offices FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
+
+--
+-- Name: parcel_categories audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.parcel_categories FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
+
+--
+-- Name: parcel_charge_corrections audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit AFTER INSERT ON public.parcel_charge_corrections FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
+
+--
+-- Name: parcel_statuses audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.parcel_statuses FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
+
+--
+-- Name: pricing_configs audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.pricing_configs FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
+
+--
+-- Name: product_types audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.product_types FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
+
+--
+-- Name: rate_slabs audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.rate_slabs FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
+
+--
+-- Name: receivers audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.receivers FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
+
+--
+-- Name: roles audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.roles FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
+
+--
+-- Name: status_roles audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.status_roles FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
+
+--
+-- Name: status_transitions audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.status_transitions FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
+
+--
+-- Name: system_settings audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.system_settings FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
+
+--
+-- Name: users audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
+
+--
+-- Name: collection_records collections_bi; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER collections_bi BEFORE INSERT ON public.collection_records FOR EACH ROW EXECUTE FUNCTION public.collection_check();
+
+
+--
+-- Name: parcel_charge_corrections correct_nochange; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER correct_nochange BEFORE DELETE OR UPDATE ON public.parcel_charge_corrections FOR EACH ROW EXECUTE FUNCTION public.forbid_change();
+
+
+--
+-- Name: parcel_charge_corrections corrections_bi; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER corrections_bi BEFORE INSERT ON public.parcel_charge_corrections FOR EACH ROW EXECUTE FUNCTION public.corrections_before_insert();
+
+
+--
+-- Name: parcel_status_history history_nochange; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER history_nochange BEFORE DELETE OR UPDATE ON public.parcel_status_history FOR EACH ROW EXECUTE FUNCTION public.forbid_change();
+
+
+--
+-- Name: notification_logs notif_bi; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER notif_bi BEFORE INSERT ON public.notification_logs FOR EACH ROW EXECUTE FUNCTION public.notification_before_insert();
+
+
+--
+-- Name: notification_logs notif_nochange; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER notif_nochange BEFORE DELETE OR UPDATE ON public.notification_logs FOR EACH ROW EXECUTE FUNCTION public.forbid_change();
+
+
+--
+-- Name: offices offices_ai; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER offices_ai AFTER INSERT ON public.offices FOR EACH ROW EXECUTE FUNCTION public.offices_after_insert();
+
+
+--
+-- Name: parcels parcels_ai; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER parcels_ai AFTER INSERT ON public.parcels FOR EACH ROW EXECUTE FUNCTION public.parcels_after_insert();
+
+
+--
+-- Name: parcels parcels_au; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER parcels_au AFTER UPDATE ON public.parcels FOR EACH ROW EXECUTE FUNCTION public.parcels_after_update();
+
+
+--
+-- Name: parcels parcels_bi; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER parcels_bi BEFORE INSERT ON public.parcels FOR EACH ROW EXECUTE FUNCTION public.parcels_before_insert();
+
+
+--
+-- Name: parcels parcels_bu; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER parcels_bu BEFORE UPDATE ON public.parcels FOR EACH ROW EXECUTE FUNCTION public.parcels_before_update();
+
+
+--
+-- Name: parcels parcels_nodelete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER parcels_nodelete BEFORE DELETE ON public.parcels FOR EACH ROW EXECUTE FUNCTION public.forbid_change();
+
+
+--
+-- Name: crackers_shops shops_bw; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER shops_bw BEFORE INSERT OR UPDATE ON public.crackers_shops FOR EACH ROW EXECUTE FUNCTION public.shops_check();
+
+
+--
+-- Name: parcel_categories t_admin_categories; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_admin_categories BEFORE INSERT OR DELETE OR UPDATE ON public.parcel_categories FOR EACH ROW EXECUTE FUNCTION public.admin_only();
+
+
+--
+-- Name: hubs t_admin_hubs; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_admin_hubs BEFORE INSERT OR DELETE OR UPDATE ON public.hubs FOR EACH ROW EXECUTE FUNCTION public.admin_only();
+
+
+--
+-- Name: offices t_admin_offices; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_admin_offices BEFORE INSERT OR DELETE OR UPDATE ON public.offices FOR EACH ROW EXECUTE FUNCTION public.admin_only();
+
+
+--
+-- Name: pricing_configs t_admin_pricing; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_admin_pricing BEFORE INSERT OR DELETE OR UPDATE ON public.pricing_configs FOR EACH ROW EXECUTE FUNCTION public.admin_only();
+
+
+--
+-- Name: product_types t_admin_products; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_admin_products BEFORE INSERT OR DELETE OR UPDATE ON public.product_types FOR EACH ROW EXECUTE FUNCTION public.admin_only();
+
+
+--
+-- Name: receivers t_admin_receivers; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_admin_receivers BEFORE INSERT OR DELETE OR UPDATE ON public.receivers FOR EACH ROW EXECUTE FUNCTION public.admin_only();
+
+
+--
+-- Name: roles t_admin_roles; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_admin_roles BEFORE INSERT OR DELETE OR UPDATE ON public.roles FOR EACH ROW EXECUTE FUNCTION public.admin_only();
+
+
+--
+-- Name: system_settings t_admin_settings; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_admin_settings BEFORE INSERT OR DELETE OR UPDATE ON public.system_settings FOR EACH ROW EXECUTE FUNCTION public.admin_only();
+
+
+--
+-- Name: rate_slabs t_admin_slabs; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_admin_slabs BEFORE INSERT OR DELETE OR UPDATE ON public.rate_slabs FOR EACH ROW EXECUTE FUNCTION public.admin_only();
+
+
+--
+-- Name: status_roles t_admin_sroles; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_admin_sroles BEFORE INSERT OR DELETE OR UPDATE ON public.status_roles FOR EACH ROW EXECUTE FUNCTION public.admin_only();
+
+
+--
+-- Name: parcel_statuses t_admin_statuses; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_admin_statuses BEFORE INSERT OR DELETE OR UPDATE ON public.parcel_statuses FOR EACH ROW EXECUTE FUNCTION public.admin_only();
+
+
+--
+-- Name: message_templates t_admin_templates; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_admin_templates BEFORE INSERT OR DELETE OR UPDATE ON public.message_templates FOR EACH ROW EXECUTE FUNCTION public.admin_only();
+
+
+--
+-- Name: status_transitions t_admin_transitions; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_admin_transitions BEFORE INSERT OR DELETE OR UPDATE ON public.status_transitions FOR EACH ROW EXECUTE FUNCTION public.admin_only();
+
+
+--
+-- Name: hubs t_upd; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_upd BEFORE UPDATE ON public.hubs FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: offices t_upd; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_upd BEFORE UPDATE ON public.offices FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: receivers t_upd; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_upd BEFORE UPDATE ON public.receivers FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: system_settings t_upd; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER t_upd BEFORE UPDATE ON public.system_settings FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: users users_bw; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER users_bw BEFORE INSERT OR UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION public.users_before_write();
+
+
+--
+-- Name: audit_log audit_log_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audit_log
+    ADD CONSTRAINT audit_log_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: collection_records collection_records_collected_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.collection_records
+    ADD CONSTRAINT collection_records_collected_by_fkey FOREIGN KEY (collected_by) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: collection_records collection_records_crackers_shop_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.collection_records
+    ADD CONSTRAINT collection_records_crackers_shop_id_fkey FOREIGN KEY (crackers_shop_id) REFERENCES public.crackers_shops(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: collection_records collection_records_parcel_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.collection_records
+    ADD CONSTRAINT collection_records_parcel_id_fkey FOREIGN KEY (parcel_id) REFERENCES public.parcels(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: crackers_shops crackers_shops_manager_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crackers_shops
+    ADD CONSTRAINT crackers_shops_manager_id_fkey FOREIGN KEY (manager_id) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: crackers_shops crackers_shops_office_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.crackers_shops
+    ADD CONSTRAINT crackers_shops_office_id_fkey FOREIGN KEY (office_id) REFERENCES public.offices(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: device_tokens device_tokens_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.device_tokens
+    ADD CONSTRAINT device_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: message_templates message_templates_status_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.message_templates
+    ADD CONSTRAINT message_templates_status_id_fkey FOREIGN KEY (status_id) REFERENCES public.parcel_statuses(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: notification_logs notification_logs_parcel_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.notification_logs
+    ADD CONSTRAINT notification_logs_parcel_id_fkey FOREIGN KEY (parcel_id) REFERENCES public.parcels(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: notification_logs notification_logs_template_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.notification_logs
+    ADD CONSTRAINT notification_logs_template_id_fkey FOREIGN KEY (template_id) REFERENCES public.message_templates(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: notification_logs notification_logs_triggered_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.notification_logs
+    ADD CONSTRAINT notification_logs_triggered_by_fkey FOREIGN KEY (triggered_by) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: notifications notifications_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.notifications
+    ADD CONSTRAINT notifications_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: office_tracking_counters office_tracking_counters_office_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.office_tracking_counters
+    ADD CONSTRAINT office_tracking_counters_office_id_fkey FOREIGN KEY (office_id) REFERENCES public.offices(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcel_charge_corrections parcel_charge_corrections_corrected_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcel_charge_corrections
+    ADD CONSTRAINT parcel_charge_corrections_corrected_by_fkey FOREIGN KEY (corrected_by) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcel_charge_corrections parcel_charge_corrections_parcel_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcel_charge_corrections
+    ADD CONSTRAINT parcel_charge_corrections_parcel_id_fkey FOREIGN KEY (parcel_id) REFERENCES public.parcels(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcel_status_history parcel_status_history_changed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcel_status_history
+    ADD CONSTRAINT parcel_status_history_changed_by_fkey FOREIGN KEY (changed_by) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcel_status_history parcel_status_history_parcel_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcel_status_history
+    ADD CONSTRAINT parcel_status_history_parcel_id_fkey FOREIGN KEY (parcel_id) REFERENCES public.parcels(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcel_status_history parcel_status_history_status_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcel_status_history
+    ADD CONSTRAINT parcel_status_history_status_id_fkey FOREIGN KEY (status_id) REFERENCES public.parcel_statuses(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcels parcels_assigned_collector_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcels
+    ADD CONSTRAINT parcels_assigned_collector_id_fkey FOREIGN KEY (assigned_collector_id) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcels parcels_booked_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcels
+    ADD CONSTRAINT parcels_booked_by_fkey FOREIGN KEY (booked_by) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcels parcels_cancelled_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcels
+    ADD CONSTRAINT parcels_cancelled_by_fkey FOREIGN KEY (cancelled_by) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcels parcels_category_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcels
+    ADD CONSTRAINT parcels_category_id_fkey FOREIGN KEY (category_id) REFERENCES public.parcel_categories(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcels parcels_crackers_shop_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcels
+    ADD CONSTRAINT parcels_crackers_shop_id_fkey FOREIGN KEY (crackers_shop_id) REFERENCES public.crackers_shops(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcels parcels_current_status_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcels
+    ADD CONSTRAINT parcels_current_status_id_fkey FOREIGN KEY (current_status_id) REFERENCES public.parcel_statuses(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcels parcels_hub_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcels
+    ADD CONSTRAINT parcels_hub_id_fkey FOREIGN KEY (hub_id) REFERENCES public.hubs(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcels parcels_office_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcels
+    ADD CONSTRAINT parcels_office_id_fkey FOREIGN KEY (office_id) REFERENCES public.offices(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcels parcels_pricing_config_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcels
+    ADD CONSTRAINT parcels_pricing_config_id_fkey FOREIGN KEY (pricing_config_id) REFERENCES public.pricing_configs(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcels parcels_product_type_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcels
+    ADD CONSTRAINT parcels_product_type_id_fkey FOREIGN KEY (product_type_id) REFERENCES public.product_types(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcels parcels_rate_slab_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcels
+    ADD CONSTRAINT parcels_rate_slab_id_fkey FOREIGN KEY (rate_slab_id) REFERENCES public.rate_slabs(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: parcels parcels_receiver_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.parcels
+    ADD CONSTRAINT parcels_receiver_id_fkey FOREIGN KEY (receiver_id) REFERENCES public.receivers(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: password_reset_otps password_reset_otps_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.password_reset_otps
+    ADD CONSTRAINT password_reset_otps_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: pricing_configs pricing_configs_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pricing_configs
+    ADD CONSTRAINT pricing_configs_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: rate_slabs rate_slabs_category_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rate_slabs
+    ADD CONSTRAINT rate_slabs_category_id_fkey FOREIGN KEY (category_id) REFERENCES public.parcel_categories(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: rate_slabs rate_slabs_pricing_config_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rate_slabs
+    ADD CONSTRAINT rate_slabs_pricing_config_id_fkey FOREIGN KEY (pricing_config_id) REFERENCES public.pricing_configs(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: refresh_tokens refresh_tokens_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.refresh_tokens
+    ADD CONSTRAINT refresh_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: role_permissions role_permissions_permission_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.role_permissions
+    ADD CONSTRAINT role_permissions_permission_id_fkey FOREIGN KEY (permission_id) REFERENCES public.permissions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: role_permissions role_permissions_role_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.role_permissions
+    ADD CONSTRAINT role_permissions_role_id_fkey FOREIGN KEY (role_id) REFERENCES public.roles(id) ON DELETE CASCADE;
+
+
+--
+-- Name: status_roles status_roles_role_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.status_roles
+    ADD CONSTRAINT status_roles_role_id_fkey FOREIGN KEY (role_id) REFERENCES public.roles(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: status_roles status_roles_status_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.status_roles
+    ADD CONSTRAINT status_roles_status_id_fkey FOREIGN KEY (status_id) REFERENCES public.parcel_statuses(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: status_transitions status_transitions_from_status_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.status_transitions
+    ADD CONSTRAINT status_transitions_from_status_id_fkey FOREIGN KEY (from_status_id) REFERENCES public.parcel_statuses(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: status_transitions status_transitions_to_status_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.status_transitions
+    ADD CONSTRAINT status_transitions_to_status_id_fkey FOREIGN KEY (to_status_id) REFERENCES public.parcel_statuses(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: system_settings system_settings_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.system_settings
+    ADD CONSTRAINT system_settings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: users users_manager_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.users
+    ADD CONSTRAINT users_manager_id_fkey FOREIGN KEY (manager_id) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: users users_office_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.users
+    ADD CONSTRAINT users_office_id_fkey FOREIGN KEY (office_id) REFERENCES public.offices(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: users users_role_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.users
+    ADD CONSTRAINT users_role_id_fkey FOREIGN KEY (role_id) REFERENCES public.roles(id) ON DELETE RESTRICT;
+
+
+--
+-- PostgreSQL database dump complete
+--
+
+\unrestrict FPQmofe3sJvhcsziZg9uqvCCdnzRfc35HP1T64bQKVXtOHqmFh54J0uXgkS2dRE
+
