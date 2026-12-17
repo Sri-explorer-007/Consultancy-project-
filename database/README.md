@@ -1,8 +1,8 @@
-# Peramman Parcel Service Database
+# Database Scripts
 
-Run on an empty PostgreSQL 16 database in the following order:
+Scripts for setting up and maintaining the PostgreSQL 16 database.
 
-1. `./install.sh` (loads `01_schema.sql` and runs `04_health_check.sql`)
-2. `python make_password_hash.py`, then run `02_first_admin.sql` (creates the initial Admin user)
-3. `03_app_db_user.sql` (creates the application database user)
-4. Use `backup.sh` and `restore.sh` for regular backups and restores.
+1. Run `./install.sh` on a fresh database to load `01_schema.sql` and verify it with `04_health_check.sql`.
+2. Generate an admin password hash with `python make_password_hash.py` and run `02_first_admin.sql`.
+3. Run `03_app_db_user.sql` to create the application database user.
+4. Use `backup.sh` and `restore.sh` when taking or restoring `pg_dump` backups.
