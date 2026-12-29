@@ -413,7 +413,7 @@ def public_track_page(token: str, request: Request, db: Session = Depends(get_db
     )
 
 
-# ==================== NOTIFICATIONS & WEBSOCKET ====================
+# Notifications & WebSocket
 
 
 @router.get("/api/v1/notifications")

@@ -29,7 +29,7 @@ from serializers import serialize_hub, serialize_office, serialize_shop, seriali
 router = APIRouter(prefix="/api/v1", tags=["Branches, Users, Shops & Config"])
 
 
-# ==================== BRANCHES / OFFICES ====================
+# Branches / offices
 
 
 @router.get("/branches")
@@ -200,7 +200,7 @@ def assign_shops_to_branch(
     return {"assigned": len(clean_ids)}
 
 
-# ==================== USERS (ADMIN ONLY CREATES MANAGERS & COLLECTORS) ====================
+# Users (managers and collectors)
 
 
 @router.get("/users")
@@ -369,7 +369,7 @@ def delete_user(
     return {"deleted": user_id}
 
 
-# ==================== SHOPS ====================
+# Shops
 
 
 @router.get("/shops")
@@ -500,7 +500,7 @@ def delete_shop(
     return {"deleted": shop_id}
 
 
-# ==================== HUBS & RECEIVERS ====================
+# Hubs & receivers
 
 
 @router.get("/hubs")
@@ -566,7 +566,7 @@ def list_receivers(_me: User = Depends(get_current_user), db: Session = Depends(
     }
 
 
-# ==================== PRICING & MESSAGE TEMPLATES ====================
+# Pricing & message templates
 
 
 @router.get("/pricing")

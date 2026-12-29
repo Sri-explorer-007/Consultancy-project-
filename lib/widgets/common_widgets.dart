@@ -656,7 +656,7 @@ class _NavItem {
   const _NavItem(this.label, this.icon, this.activeIcon, this.route);
 }
 
-/// CustomPainter donut chart matching `admin_reports/code.html`.
+/// Donut chart used on the admin reports screen.
 class BranchDonutChart extends StatelessWidget {
   const BranchDonutChart({
     super.key,
@@ -715,7 +715,7 @@ class _DonutPainter extends CustomPainter {
   bool shouldRepaint(covariant _DonutPainter oldDelegate) => false;
 }
 
-/// Offline-safe vector fallback for the Splash Hero Illustration.
+/// Fallback vector graphic for the splash hero illustration.
 class SplashHeroFallback extends StatelessWidget {
   const SplashHeroFallback({super.key});
 
@@ -954,7 +954,7 @@ class _QrCameraViewfinderState extends State<QrCameraViewfinder> {
   }
 }
 
-/// Renders an illustration that feathers smoothly into the page surface without grey seams.
+/// Renders an illustration blended cleanly into the background surface.
 class FadedEdgeImage extends StatelessWidget {
   const FadedEdgeImage({
     super.key,

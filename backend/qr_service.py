@@ -53,7 +53,7 @@ def extract_qr_lookup(scanned_data: str) -> QrLookupResult:
     if not raw:
         return QrLookupResult()
 
-    # 1. Full unique tracking URL: https://<host>/track/<qr_token>
+    # Full tracking URL: https://<host>/track/<qr_token>
     if re.match(r"^https?://", raw, re.IGNORECASE):
         try:
             parsed = urlparse(raw)
@@ -74,17 +74,17 @@ def extract_qr_lookup(scanned_data: str) -> QrLookupResult:
         except Exception:
             pass
 
-    # 2. Relative path: /track/<qr_token>
+    # Relative path: /track/<qr_token>
     rel = re.match(r"^/?track/([A-Za-z0-9_-]{8,64})/?$", raw)
     if rel:
         token = rel.group(1)
         return QrLookupResult(qr_token=token, detected_url=f"/track/{token}")
 
-    # 3. Direct cryptographic token or UUID: pps_... or 2a4e5e23-...
+    # Direct token or UUID: pps_... or 2a4e5e23-...
     if (raw.startswith("pps_") and QR_TOKEN_RE.match(raw)) or UUID_RE.match(raw):
         return QrLookupResult(qr_token=raw, detected_url=f"/track/{raw}")
 
-    # 4. Flutter legacy pipe format: PPS|#SVK_SPT_000105|PRC-8841|...
+    # Pipe-delimited format: PPS|#SVK_SPT_000105|PRC-8841|...
     if raw.upper().startswith("PPS|"):
         parts = [p.strip() for p in raw.split("|") if p.strip()]
         second = parts[1] if len(parts) > 1 else ""
@@ -95,7 +95,7 @@ def extract_qr_lookup(scanned_data: str) -> QrLookupResult:
         code = third.upper() if PARCEL_CODE_RE.match(third) else None
         return QrLookupResult(tracking_id=normalized_tid, parcel_code=code)
 
-    # 5. Direct Parcel Code (PRC-XXXX) or Tracking ID (#SVK_SPT_000105 / SVK_SPT_000105)
+    # Direct parcel code (PRC-XXXX) or tracking ID (#SVK_SPT_000105)
     parts = [p.strip() for p in raw.split("|") if p.strip()]
     first = parts[0] if parts else raw
     if PARCEL_CODE_RE.match(first):

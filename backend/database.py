@@ -14,11 +14,11 @@ load_dotenv()
 
 raw_url = os.getenv("DATABASE_URL", "").strip()
 if not raw_url:
-    # Default to local SQLite database when no PostgreSQL URL is configured
+    # Fallback to local SQLite if DATABASE_URL is not set
     sqlite_path = os.path.join(_BACKEND_DIR, "peramman.db").replace("\\", "/")
     raw_url = f"sqlite:///{sqlite_path}"
 
-# Normalize postgres:// / postgresql:// URLs to explicitly use installed psycopg2 driver (SQLAlchemy 2.0/2.1+)
+# Ensure PostgreSQL URLs use the psycopg2 driver
 if raw_url.startswith("postgres://"):
     DATABASE_URL = "postgresql+psycopg2://" + raw_url[len("postgres://") :]
 elif raw_url.startswith("postgresql://"):

@@ -11,7 +11,7 @@ def set_pg_actor(
     scan_location: str | None = None,
     scanned: bool = False,
 ) -> None:
-    """Sets PostgreSQL session settings used by v3 schema triggers and audit logs."""
+    """Set PostgreSQL session variables used by audit and workflow triggers."""
     if user_id is not None:
         db.execute(text("SELECT set_config('app.user_id', :uid, true)"), {"uid": str(user_id)})
     if scan_location is not None:

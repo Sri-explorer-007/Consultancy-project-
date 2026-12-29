@@ -69,7 +69,7 @@ def verify_password(password: str, stored_hash: str) -> bool:
             return hmac.compare_digest(derived.hex(), expected_hex)
         return False
 
-    # Backward compatibility with legacy salt:hex scrypt hashes from Node backend
+    # Support legacy salt:hex scrypt password hashes
     if len(parts) == 2 and hasattr(hashlib, "scrypt"):
         salt, expected_hex = parts
         if not salt or not expected_hex:
