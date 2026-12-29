@@ -14,7 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from database import DATABASE_URL, engine, get_db
-from routers import admin, auth, parcels
+from routers import admin, auth, bills, parcels
 
 load_dotenv(os.path.join(_BACKEND_DIR, ".env"))
 load_dotenv()
@@ -63,6 +63,7 @@ def health(db: Session = Depends(get_db)):
 app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(parcels.router)
+app.include_router(bills.router)
 
 _WEB_BUILD_DIR = os.path.abspath(os.path.join(_BACKEND_DIR, "..", "build", "web"))
 if os.path.isdir(_WEB_BUILD_DIR):

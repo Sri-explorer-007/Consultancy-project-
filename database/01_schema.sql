@@ -2786,5 +2786,52 @@ ALTER TABLE ONLY public.users
     ADD CONSTRAINT users_role_id_fkey FOREIGN KEY (role_id) REFERENCES public.roles(id) ON DELETE RESTRICT;
 
 
+--
+-- Name: parcel_bills; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE IF NOT EXISTS public.parcel_bills (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    parcel_id bigint NOT NULL UNIQUE REFERENCES public.parcels(id) ON DELETE RESTRICT,
+    lr_number character varying(32) NOT NULL UNIQUE,
+    payment_status character varying(16) NOT NULL DEFAULT 'PAID',
+    freight_charge numeric(10,2) NOT NULL DEFAULT 0,
+    loading_charge numeric(10,2) NOT NULL DEFAULT 0,
+    unloading_charge numeric(10,2) NOT NULL DEFAULT 0,
+    pickup_charge numeric(10,2) NOT NULL DEFAULT 0,
+    door_delivery_charge numeric(10,2) NOT NULL DEFAULT 0,
+    other_charge numeric(10,2) NOT NULL DEFAULT 0,
+    additional_charge numeric(10,2) NOT NULL DEFAULT 0,
+    subtotal numeric(10,2) NOT NULL DEFAULT 0,
+    discount_amount numeric(10,2) NOT NULL DEFAULT 0,
+    grand_total numeric(10,2) NOT NULL DEFAULT 0,
+    amount_in_words character varying(300) NOT NULL,
+    items_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+    company_snapshot jsonb NOT NULL DEFAULT '{}'::jsonb,
+    sender_snapshot jsonb NOT NULL DEFAULT '{}'::jsonb,
+    receiver_snapshot jsonb NOT NULL DEFAULT '{}'::jsonb,
+    terms_snapshot jsonb NOT NULL DEFAULT '[]'::jsonb,
+    generated_by integer NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    generated_at timestamp with time zone NOT NULL DEFAULT now(),
+    updated_at timestamp with time zone NOT NULL DEFAULT now(),
+    CONSTRAINT parcel_bills_payment_status_check CHECK (payment_status IN ('PAID', 'TO PAY', 'UNPAID')),
+    CONSTRAINT parcel_bills_non_negative_check CHECK (
+        freight_charge >= 0 AND loading_charge >= 0 AND unloading_charge >= 0 AND
+        pickup_charge >= 0 AND door_delivery_charge >= 0 AND other_charge >= 0 AND
+        additional_charge >= 0 AND subtotal >= 0 AND discount_amount >= 0 AND grand_total >= 0
+    )
+);
+
+CREATE INDEX IF NOT EXISTS idx_parcel_bills_parcel_id ON public.parcel_bills(parcel_id);
+CREATE INDEX IF NOT EXISTS idx_parcel_bills_lr_number ON public.parcel_bills(lr_number);
+
+CREATE TRIGGER t_bills_updated_at
+    BEFORE UPDATE ON public.parcel_bills
+    FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+CREATE TRIGGER t_audit_parcel_bills
+    AFTER INSERT OR UPDATE OR DELETE ON public.parcel_bills
+    FOR EACH ROW EXECUTE FUNCTION public.audit_row();
+
 -- End of schema definition
 

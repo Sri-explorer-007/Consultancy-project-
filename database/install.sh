@@ -23,4 +23,5 @@ fi
 target_url="${url_no_query%/*}/${db_name}${url_query}"
 
 psql "$target_url" -v ON_ERROR_STOP=1 -f 01_schema.sql
+psql "$target_url" -v ON_ERROR_STOP=1 -f 05_parcel_bills.sql
 psql "$target_url" -f 04_health_check.sql

@@ -3,7 +3,7 @@
 
 \pset tuples_only on
 
-\echo '--- Base tables (expected: 28)'
+\echo '--- Base tables (expected: 29)'
 SELECT COUNT(*)
   FROM information_schema.tables
  WHERE table_schema = 'public'

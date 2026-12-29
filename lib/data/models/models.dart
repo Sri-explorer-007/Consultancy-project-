@@ -720,3 +720,222 @@ class BranchSetupWizardDraft {
   String collectorStatus = 'Active';
   String? createdCollectorId;
 }
+
+class ParcelBillItemModel {
+  final double weightKg;
+  final int quantity;
+  final String description;
+
+  const ParcelBillItemModel({
+    required this.weightKg,
+    required this.quantity,
+    required this.description,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'weight_kg': weightKg,
+        'quantity': quantity,
+        'description': description,
+      };
+
+  factory ParcelBillItemModel.fromJson(Map<String, dynamic> json) =>
+      ParcelBillItemModel(
+        weightKg: (json['weight_kg'] as num?)?.toDouble() ?? 0.0,
+        quantity: (json['quantity'] as num?)?.toInt() ?? 1,
+        description: json['description']?.toString() ?? '',
+      );
+}
+
+class ParcelBillChargesModel {
+  final double freightCharge;
+  final double loadingCharge;
+  final double unloadingCharge;
+  final double pickupCharge;
+  final double doorDeliveryCharge;
+  final double otherCharge;
+  final double additionalCharge;
+  final double subtotal;
+  final double discountAmount;
+  final double grandTotal;
+
+  const ParcelBillChargesModel({
+    required this.freightCharge,
+    required this.loadingCharge,
+    required this.unloadingCharge,
+    required this.pickupCharge,
+    required this.doorDeliveryCharge,
+    required this.otherCharge,
+    required this.additionalCharge,
+    required this.subtotal,
+    required this.discountAmount,
+    required this.grandTotal,
+  });
+
+  factory ParcelBillChargesModel.fromJson(Map<String, dynamic> json) =>
+      ParcelBillChargesModel(
+        freightCharge: (json['freight_charge'] as num?)?.toDouble() ?? 0.0,
+        loadingCharge: (json['loading_charge'] as num?)?.toDouble() ?? 0.0,
+        unloadingCharge: (json['unloading_charge'] as num?)?.toDouble() ?? 0.0,
+        pickupCharge: (json['pickup_charge'] as num?)?.toDouble() ?? 0.0,
+        doorDeliveryCharge:
+            (json['door_delivery_charge'] as num?)?.toDouble() ?? 0.0,
+        otherCharge: (json['other_charge'] as num?)?.toDouble() ?? 0.0,
+        additionalCharge:
+            (json['additional_charge'] as num?)?.toDouble() ?? 0.0,
+        subtotal: (json['subtotal'] as num?)?.toDouble() ?? 0.0,
+        discountAmount: (json['discount_amount'] as num?)?.toDouble() ?? 0.0,
+        grandTotal: (json['grand_total'] as num?)?.toDouble() ?? 0.0,
+      );
+}
+
+class ParcelBillCompanyModel {
+  final String companyName;
+  final String gstin;
+  final String regOfficeAddress;
+  final String branchName;
+  final String branchCode;
+  final String branchAddress;
+  final String contactNumbers;
+
+  const ParcelBillCompanyModel({
+    required this.companyName,
+    required this.gstin,
+    required this.regOfficeAddress,
+    required this.branchName,
+    required this.branchCode,
+    required this.branchAddress,
+    required this.contactNumbers,
+  });
+
+  factory ParcelBillCompanyModel.fromJson(Map<String, dynamic> json) =>
+      ParcelBillCompanyModel(
+        companyName:
+            json['company_name']?.toString() ?? 'PERAMMAN PARCEL SERVICE',
+        gstin: json['gstin']?.toString() ?? '',
+        regOfficeAddress: json['reg_office_address']?.toString() ?? '',
+        branchName: json['branch_name']?.toString() ?? '',
+        branchCode: json['branch_code']?.toString() ?? '',
+        branchAddress: json['branch_address']?.toString() ?? '',
+        contactNumbers: json['contact_numbers']?.toString() ?? '',
+      );
+}
+
+class ParcelBillPartyModel {
+  final String primaryName;
+  final String contactPerson;
+  final String phone;
+  final String address;
+  final String hubOrBranch;
+
+  const ParcelBillPartyModel({
+    required this.primaryName,
+    required this.contactPerson,
+    required this.phone,
+    required this.address,
+    required this.hubOrBranch,
+  });
+
+  factory ParcelBillPartyModel.fromSenderJson(Map<String, dynamic> json) =>
+      ParcelBillPartyModel(
+        primaryName: json['shop_name']?.toString() ?? '',
+        contactPerson: json['contact_person']?.toString() ?? '',
+        phone: json['phone']?.toString() ?? '',
+        address: json['address']?.toString() ?? '',
+        hubOrBranch: json['branch_info']?.toString() ?? '',
+      );
+
+  factory ParcelBillPartyModel.fromReceiverJson(Map<String, dynamic> json) =>
+      ParcelBillPartyModel(
+        primaryName: json['name']?.toString() ?? '',
+        contactPerson: json['contact_person']?.toString() ?? '',
+        phone: json['phone']?.toString() ?? '',
+        address: json['address']?.toString() ?? '',
+        hubOrBranch: json['destination_hub']?.toString() ?? '',
+      );
+}
+
+class ParcelBillModel {
+  final String billId;
+  final String parcelId;
+  final String lrNumber;
+  final String trackingId;
+  final String qrPayload;
+  final String qrToken;
+  final String billDate;
+  final String bookingDate;
+  final String bookingDateDisplay;
+  final String bookingTime;
+  final String paymentStatus;
+  final String parcelStatus;
+  final ParcelBillCompanyModel company;
+  final ParcelBillPartyModel sender;
+  final ParcelBillPartyModel receiver;
+  final List<ParcelBillItemModel> items;
+  final double totalWeightKg;
+  final int totalParcels;
+  final ParcelBillChargesModel charges;
+  final String amountInWords;
+  final List<String> terms;
+  final String pdfFilename;
+
+  const ParcelBillModel({
+    required this.billId,
+    required this.parcelId,
+    required this.lrNumber,
+    required this.trackingId,
+    required this.qrPayload,
+    required this.qrToken,
+    required this.billDate,
+    required this.bookingDate,
+    required this.bookingDateDisplay,
+    required this.bookingTime,
+    required this.paymentStatus,
+    required this.parcelStatus,
+    required this.company,
+    required this.sender,
+    required this.receiver,
+    required this.items,
+    required this.totalWeightKg,
+    required this.totalParcels,
+    required this.charges,
+    required this.amountInWords,
+    required this.terms,
+    required this.pdfFilename,
+  });
+
+  factory ParcelBillModel.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'] as List<dynamic>? ?? const [];
+    final rawTerms = json['terms'] as List<dynamic>? ?? const [];
+    return ParcelBillModel(
+      billId: json['bill_id']?.toString() ?? '',
+      parcelId: json['parcel_id']?.toString() ?? '',
+      lrNumber: json['lr_number']?.toString() ?? '',
+      trackingId: json['tracking_id']?.toString() ?? '',
+      qrPayload: json['qr_payload']?.toString() ?? '',
+      qrToken: json['qr_token']?.toString() ?? '',
+      billDate: json['bill_date']?.toString() ?? '',
+      bookingDate: json['booking_date']?.toString() ?? '',
+      bookingDateDisplay: json['booking_date_display']?.toString() ?? '',
+      bookingTime: json['booking_time']?.toString() ?? '',
+      paymentStatus: json['payment_status']?.toString() ?? 'PAID',
+      parcelStatus: json['parcel_status']?.toString() ?? 'Booked',
+      company: ParcelBillCompanyModel.fromJson(
+          (json['company'] as Map<String, dynamic>?) ?? const {}),
+      sender: ParcelBillPartyModel.fromSenderJson(
+          (json['sender'] as Map<String, dynamic>?) ?? const {}),
+      receiver: ParcelBillPartyModel.fromReceiverJson(
+          (json['receiver'] as Map<String, dynamic>?) ?? const {}),
+      items: rawItems
+          .whereType<Map<String, dynamic>>()
+          .map(ParcelBillItemModel.fromJson)
+          .toList(),
+      totalWeightKg: (json['total_weight_kg'] as num?)?.toDouble() ?? 0.0,
+      totalParcels: (json['total_parcels'] as num?)?.toInt() ?? 1,
+      charges: ParcelBillChargesModel.fromJson(
+          (json['charges'] as Map<String, dynamic>?) ?? const {}),
+      amountInWords: json['amount_in_words']?.toString() ?? '',
+      terms: rawTerms.map((e) => e.toString()).toList(),
+      pdfFilename: json['pdf_filename']?.toString() ?? 'Peramman_Parcel_Bill.pdf',
+    );
+  }
+}

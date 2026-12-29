@@ -13,6 +13,7 @@ import 'screens/admin/admin_shops_hubs_screens.dart';
 import 'screens/admin/admin_users_screens.dart';
 import 'screens/collector/collector_screens.dart';
 import 'screens/manager/manager_collectors_reports_settings_screens.dart';
+import 'screens/manager/manager_confirmation_bill_screens.dart';
 import 'screens/manager/manager_dashboard_screen.dart';
 import 'screens/manager/manager_parcels_qr_screens.dart';
 import 'screens/manager/manager_registration_screens.dart';
@@ -55,7 +56,9 @@ class PerammanParcelApp extends StatelessWidget {
               role == UserRole.admin && route.startsWith('/manager/register');
           final allowedAdminConfirm = role == UserRole.admin &&
               (route == AppRoutes.managerAssignCollectorStep3 ||
-                  route == AppRoutes.managerConfirmParcel);
+                  route == AppRoutes.managerConfirmParcel ||
+                  route == AppRoutes.managerParcelConfirmation ||
+                  route == AppRoutes.managerParcelBill);
 
           if (isProtectedAdmin && role != UserRole.admin) {
             return _deniedRoute(role);
@@ -184,6 +187,14 @@ class PerammanParcelApp extends StatelessWidget {
         return const ManagerAssignCollectorScreen();
       case AppRoutes.managerConfirmParcel:
         return const ManagerConfirmParcelScreen();
+      case AppRoutes.managerParcelConfirmation:
+        return ManagerParcelConfirmationScreen(
+          parcelId: args is String ? args : null,
+        );
+      case AppRoutes.managerParcelBill:
+        return ManagerParcelBillScreen(
+          parcelId: args is String ? args : null,
+        );
       case AppRoutes.managerParcels:
         return const ManagerParcelsScreen();
       case AppRoutes.managerParcelDetails:

@@ -305,3 +305,33 @@ class MessageTemplate(Base):
     body = Column(String(600), nullable=False)
     include_tracking_id = Column(Boolean, nullable=False, default=False)
     is_active = Column(Boolean, nullable=False, default=True)
+
+
+class ParcelBill(Base):
+    __tablename__ = "parcel_bills"
+
+    id = Column(BigInteger, primary_key=True)
+    parcel_id = Column(BigInteger, ForeignKey("parcels.id", ondelete="RESTRICT"), nullable=False, unique=True)
+    lr_number = Column(String(32), nullable=False, unique=True)
+    payment_status = Column(String(16), nullable=False, default="PAID")
+    freight_charge = Column(Numeric(10, 2), nullable=False, default=0)
+    loading_charge = Column(Numeric(10, 2), nullable=False, default=0)
+    unloading_charge = Column(Numeric(10, 2), nullable=False, default=0)
+    pickup_charge = Column(Numeric(10, 2), nullable=False, default=0)
+    door_delivery_charge = Column(Numeric(10, 2), nullable=False, default=0)
+    other_charge = Column(Numeric(10, 2), nullable=False, default=0)
+    additional_charge = Column(Numeric(10, 2), nullable=False, default=0)
+    subtotal = Column(Numeric(10, 2), nullable=False, default=0)
+    discount_amount = Column(Numeric(10, 2), nullable=False, default=0)
+    grand_total = Column(Numeric(10, 2), nullable=False, default=0)
+    amount_in_words = Column(String(300), nullable=False)
+    items_json = Column(JSONB, nullable=False, default=list)
+    company_snapshot = Column(JSONB, nullable=False, default=dict)
+    sender_snapshot = Column(JSONB, nullable=False, default=dict)
+    receiver_snapshot = Column(JSONB, nullable=False, default=dict)
+    terms_snapshot = Column(JSONB, nullable=False, default=list)
+    generated_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    generated_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    parcel = relationship("Parcel", lazy="joined")

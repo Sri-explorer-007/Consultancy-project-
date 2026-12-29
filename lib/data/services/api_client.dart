@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:http/http.dart' as http;
@@ -61,15 +62,41 @@ class ApiClient {
     final res = await http
         .post(Uri.parse('$baseUrl$path'),
             headers: _headers, body: jsonEncode(body))
-        .timeout(const Duration(seconds: 4));
+        .timeout(const Duration(seconds: 15));
     return _decode(res);
   }
 
   Future<Map<String, dynamic>> get(String path) async {
     final res = await http
         .get(Uri.parse('$baseUrl$path'), headers: _headers)
-        .timeout(const Duration(seconds: 4));
+        .timeout(const Duration(seconds: 15));
     return _decode(res);
+  }
+
+  Future<Uint8List> getBytes(String path) async {
+    final headers = <String, String>{
+      'Accept': 'application/pdf',
+      if (_token != null) 'Authorization': 'Bearer $_token',
+    };
+    final res = await http
+        .get(Uri.parse('$baseUrl$path'), headers: headers)
+        .timeout(const Duration(seconds: 30));
+    if (res.statusCode >= 400) {
+      try {
+        final parsed = jsonDecode(utf8.decode(res.bodyBytes));
+        if (parsed is Map<String, dynamic>) {
+          final msg = parsed['detail'] ?? parsed['error'];
+          if (msg != null) {
+            throw ApiException(msg.toString(), res.statusCode);
+          }
+        }
+      } catch (e) {
+        if (e is ApiException) rethrow;
+      }
+      throw ApiException(
+          'Failed to download PDF (HTTP ${res.statusCode}).', res.statusCode);
+    }
+    return res.bodyBytes;
   }
 
   Future<Map<String, dynamic>> put(

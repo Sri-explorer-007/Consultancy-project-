@@ -46,6 +46,8 @@ class AppRoutes {
   static const String managerRegisterCharges = '/manager/register-charges';
   static const String managerAssignCollectorStep3 = '/manager/assign-collector';
   static const String managerConfirmParcel = '/manager/confirm-parcel';
+  static const String managerParcelConfirmation = '/manager/parcel-confirmation';
+  static const String managerParcelBill = '/manager/parcel-bill';
   static const String managerParcels = '/manager/parcels';
   static const String managerParcelDetails = '/manager/parcel-details';
   static const String managerQrScanner = '/manager/scan-qr';

@@ -331,10 +331,31 @@ class ManagerParcelDetailsScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 16),
                   PrimaryButton(
-                    label: 'Track Parcel',
-                    icon: Icons.local_shipping_outlined,
+                    label: 'Generate / View Bill',
+                    icon: Icons.receipt_long_outlined,
+                    onPressed: () => Navigator.of(context).pushNamed(
+                      AppRoutes.managerParcelBill,
+                      arguments: p.id,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
                     onPressed: () => Navigator.of(context)
                         .pushNamed(AppRoutes.managerTrackParcel),
+                    icon: const Icon(Icons.local_shipping_outlined, size: 18),
+                    label: Text(
+                      'Track Parcel',
+                      style: AppTypography.labelLg(color: AppColors.brandNavy),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: const Color(0xFFEEF4FF),
+                      foregroundColor: AppColors.brandNavy,
+                      side: const BorderSide(color: AppColors.outlineVariant),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
                   ),
                 ],
               ),

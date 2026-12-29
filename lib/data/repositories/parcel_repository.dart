@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import '../models/models.dart';
 import '../services/api_client.dart';
 
@@ -18,6 +19,7 @@ class ApiEndpoints {
   static const String parcels = '/api/v1/parcels';
   static const String verifyQr = '/api/v1/parcels/verify-qr';
   static const String notifications = '/api/v1/notifications';
+  static const String billSettings = '/api/v1/bill-settings';
 }
 
 class SyncSnapshot {
@@ -368,5 +370,48 @@ class ParcelRepository {
 
   Future<void> clearNotifications() async {
     await apiClient.delete(ApiEndpoints.notifications);
+  }
+
+  Future<ParcelModel?> fetchParcelById(int parcelId) async {
+    final res = await apiClient.get('${ApiEndpoints.parcels}/$parcelId');
+    final json = res['parcel'];
+    return json is Map<String, dynamic> ? ParcelModel.fromJson(json) : null;
+  }
+
+  Future<ParcelBillModel> generateOrFetchBill(
+    int parcelId, {
+    Map<String, dynamic>? body,
+  }) async {
+    final res = await apiClient.post(
+      '${ApiEndpoints.parcels}/$parcelId/bill',
+      body ?? const <String, dynamic>{},
+    );
+    final json = res['bill'];
+    if (json is! Map<String, dynamic>) {
+      throw ApiException('Invalid bill response from server.', 500);
+    }
+    return ParcelBillModel.fromJson(json);
+  }
+
+  Future<ParcelBillModel> fetchBill(int parcelId) async {
+    final res = await apiClient.get('${ApiEndpoints.parcels}/$parcelId/bill');
+    final json = res['bill'];
+    if (json is! Map<String, dynamic>) {
+      throw ApiException('Invalid bill response from server.', 500);
+    }
+    return ParcelBillModel.fromJson(json);
+  }
+
+  Future<Uint8List> fetchBillPdfBytes(int parcelId) async {
+    return apiClient.getBytes('${ApiEndpoints.parcels}/$parcelId/bill/pdf');
+  }
+
+  Future<Map<String, dynamic>> fetchBillSettings() async {
+    return apiClient.get(ApiEndpoints.billSettings);
+  }
+
+  Future<Map<String, dynamic>> updateBillSettings(
+      Map<String, dynamic> payload) async {
+    return apiClient.put(ApiEndpoints.billSettings, payload);
   }
 }

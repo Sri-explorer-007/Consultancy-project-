@@ -288,6 +288,15 @@ class AdminParcelDetailsScreen extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 18),
+                  PrimaryButton(
+                    label: 'Generate / View Bill',
+                    icon: Icons.receipt_long_outlined,
+                    onPressed: () => Navigator.of(context).pushNamed(
+                      AppRoutes.managerParcelBill,
+                      arguments: p.id,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   OutlinedButton.icon(
                     onPressed: () => Navigator.of(context)
                         .pushNamed(AppRoutes.adminTrackParcel),
@@ -913,6 +922,22 @@ class AdminSettingsScreen extends StatelessWidget {
                         ),
                         const Divider(),
                         _SettingsRow(
+                          icon: Icons.receipt_long_outlined,
+                          title: 'Bill Header & Terms Configuration',
+                          subtitle: 'Company GSTIN, address & 7 legal terms',
+                          onTap: () => showModalBottomSheet<void>(
+                            context: context,
+                            isScrollControlled: true,
+                            backgroundColor: Colors.white,
+                            shape: const RoundedRectangleBorder(
+                              borderRadius: BorderRadius.vertical(
+                                  top: Radius.circular(20)),
+                            ),
+                            builder: (_) => const _AdminBillSettingsSheet(),
+                          ),
+                        ),
+                        const Divider(),
+                        _SettingsRow(
                           icon: Icons.lock_outline,
                           title: 'Change Password',
                           onTap: () => Navigator.of(context)
@@ -1235,6 +1260,178 @@ class _AdminChangePasswordScreenState extends State<AdminChangePasswordScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _AdminBillSettingsSheet extends StatefulWidget {
+  const _AdminBillSettingsSheet();
+
+  @override
+  State<_AdminBillSettingsSheet> createState() =>
+      _AdminBillSettingsSheetState();
+}
+
+class _AdminBillSettingsSheetState extends State<_AdminBillSettingsSheet> {
+  final _nameCtrl = TextEditingController();
+  final _gstinCtrl = TextEditingController();
+  final _addrCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+  final List<TextEditingController> _termCtrls =
+      List.generate(7, (_) => TextEditingController());
+
+  bool _loading = true;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _gstinCtrl.dispose();
+    _addrCtrl.dispose();
+    _phoneCtrl.dispose();
+    for (final c in _termCtrls) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final res = await context.read<AppState>().fetchBillSettingsAsync();
+      final comp = (res['company'] as Map<String, dynamic>?) ?? const {};
+      final terms = (res['terms'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList();
+      _nameCtrl.text = comp['company_name']?.toString() ?? '';
+      _gstinCtrl.text = comp['gstin']?.toString() ?? '';
+      _addrCtrl.text = comp['reg_office_address']?.toString() ?? '';
+      _phoneCtrl.text = comp['contact_numbers']?.toString() ?? '';
+      for (int i = 0; i < 7; i++) {
+        _termCtrls[i].text = i < terms.length ? terms[i] : '';
+      }
+      if (mounted) {
+        setState(() => _loading = false);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = e.toString();
+        });
+      }
+    }
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await context.read<AppState>().updateBillSettingsAsync({
+        'companyName': _nameCtrl.text.trim(),
+        'gstin': _gstinCtrl.text.trim(),
+        'regOfficeAddress': _addrCtrl.text.trim(),
+        'contactNumbers': _phoneCtrl.text.trim(),
+        'terms': _termCtrls.map((c) => c.text.trim()).toList(),
+      });
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Bill header & Terms updated successfully.'),
+          backgroundColor: Color(0xFF15803D),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = e.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final inset = MediaQuery.of(context).viewInsets.bottom;
+    return FractionallySizedBox(
+      heightFactor: 0.88,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + inset),
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Bill Header & Terms Configuration',
+                      style: AppTypography.titleMd(color: AppColors.brandNavy),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _nameCtrl,
+                      decoration: const InputDecoration(
+                          labelText: 'Company Name', isDense: true),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _gstinCtrl,
+                      decoration: const InputDecoration(
+                          labelText: 'GSTIN', isDense: true),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _addrCtrl,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                          labelText: 'Registered Office Address',
+                          isDense: true),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _phoneCtrl,
+                      decoration: const InputDecoration(
+                          labelText: 'Contact Numbers', isDense: true),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      'Terms & Conditions (1 – 7)',
+                      style: AppTypography.labelLg(color: AppColors.brandNavy),
+                    ),
+                    const SizedBox(height: 8),
+                    for (int i = 0; i < 7; i++) ...[
+                      TextField(
+                        controller: _termCtrls[i],
+                        maxLines: 2,
+                        decoration: InputDecoration(
+                            labelText: 'Term ${i + 1}', isDense: true),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    if (_error != null) ...[
+                      const SizedBox(height: 6),
+                      InlineBanner(message: _error!, isError: true),
+                    ],
+                    const SizedBox(height: 12),
+                    PrimaryButton(
+                      label: _saving ? 'Saving...' : 'Save Configuration',
+                      isLoading: _saving,
+                      onPressed: _saving ? null : _save,
+                    ),
+                  ],
+                ),
+              ),
       ),
     );
   }

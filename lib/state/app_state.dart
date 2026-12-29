@@ -1726,6 +1726,61 @@ class AppState extends ChangeNotifier {
     _enqueueSync(() => repository.clearNotifications());
   }
 
+  Future<ParcelModel> fetchConfirmedParcelAsync(String parcelId) async {
+    final pid = _resolveIntId(parcelId);
+    if (pid != null) {
+      final fetched = await repository.fetchParcelById(pid);
+      if (fetched != null) {
+        final idx = _parcels.indexWhere((p) => p.id == fetched.id);
+        if (idx >= 0) {
+          _parcels[idx] = fetched;
+        } else {
+          _parcels.insert(0, fetched);
+        }
+        _selectedParcelId = fetched.id;
+        notifyListeners();
+        return fetched;
+      }
+    }
+    final local = _parcels.cast<ParcelModel?>().firstWhere(
+          (p) => p?.id == parcelId,
+          orElse: () => null,
+        );
+    if (local != null) {
+      return local;
+    }
+    throw ApiException('Parcel not found.', 404);
+  }
+
+  Future<ParcelBillModel> generateOrUpdateParcelBillAsync(
+    String parcelId, {
+    Map<String, dynamic>? body,
+  }) async {
+    final pid = _resolveIntId(parcelId);
+    if (pid == null) {
+      throw ApiException(
+        'Parcel must be saved to the server before generating a bill.',
+        400,
+      );
+    }
+    return repository.generateOrFetchBill(pid, body: body);
+  }
+
+  Future<Uint8List> downloadParcelBillPdfBytesAsync(String parcelId) async {
+    final pid = _resolveIntId(parcelId);
+    if (pid == null) {
+      throw ApiException('Invalid parcel ID for PDF download.', 400);
+    }
+    return repository.fetchBillPdfBytes(pid);
+  }
+
+  Future<Map<String, dynamic>> fetchBillSettingsAsync() =>
+      repository.fetchBillSettings();
+
+  Future<Map<String, dynamic>> updateBillSettingsAsync(
+          Map<String, dynamic> payload) =>
+      repository.updateBillSettings(payload);
+
   String _nowFormatted() =>
       DateFormat('dd MMM yyyy • hh:mm a').format(DateTime.now());
 

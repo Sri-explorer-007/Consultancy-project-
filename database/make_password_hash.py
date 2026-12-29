@@ -1,6 +1,7 @@
 """Generate a bcrypt password hash for seeding the initial Admin user."""
 
 import getpass
+# pyrefly: ignore[missing-import]
 import bcrypt
 
 

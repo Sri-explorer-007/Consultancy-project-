@@ -1282,12 +1282,18 @@ class _ManagerConfirmParcelScreenState
       _placeError = null;
     });
     try {
-      final p = await context.read<AppState>().placeOrderFromDraftAsync();
+      final state = context.read<AppState>();
+      final p = await state.placeOrderFromDraftAsync();
       if (!mounted) return;
+      state.selectParcel(p.id);
       setState(() {
         _placed = p;
         _placing = false;
       });
+      await Navigator.of(context).pushReplacementNamed(
+        AppRoutes.managerParcelConfirmation,
+        arguments: p.id,
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() {
