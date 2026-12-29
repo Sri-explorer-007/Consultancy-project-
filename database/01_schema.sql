@@ -1,11 +1,5 @@
---
--- PostgreSQL database dump
---
-
-\restrict FPQmofe3sJvhcsziZg9uqvCCdnzRfc35HP1T64bQKVXtOHqmFh54J0uXgkS2dRE
-
--- Dumped from database version 16.16 (Debian 16.16-1.pgdg12+1)
--- Dumped by pg_dump version 16.16
+-- Peramman Parcel Service - PostgreSQL 16 Database Schema
+-- Includes 28 normalized tables, GiST exclusion constraints, PL/pgSQL triggers, and reporting views.
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -2792,9 +2786,5 @@ ALTER TABLE ONLY public.users
     ADD CONSTRAINT users_role_id_fkey FOREIGN KEY (role_id) REFERENCES public.roles(id) ON DELETE RESTRICT;
 
 
---
--- PostgreSQL database dump complete
---
-
-\unrestrict FPQmofe3sJvhcsziZg9uqvCCdnzRfc35HP1T64bQKVXtOHqmFh54J0uXgkS2dRE
+-- End of schema definition
 

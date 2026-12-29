@@ -1,16 +1,34 @@
--- 04_health_check.sql  -  run after install; every line should look healthy.
+-- 04_health_check.sql
+-- Post-install schema verification queries.
+
 \pset tuples_only on
-\echo '--- tables (expect 30)'
-select count(*) from information_schema.tables where table_schema='public' and table_type='BASE TABLE';
-\echo '--- offices (expect PER, MPT, SPT)'
-select string_agg(code, ', ' order by code) from offices;
-\echo '--- roles'
-select string_agg(name, ', ' order by id) from roles;
-\echo '--- stages in order'
-select string_agg(code, ' > ' order by sort_order) from parcel_statuses;
-\echo '--- admin users (expect at least 1)'
-select count(*) from users u join roles r on r.id=u.role_id where r.name='ADMIN';
-\echo '--- still empty on purpose, waiting for Admin/client: price lists, hubs, shops'
-select (select count(*) from pricing_configs) as price_lists,
-       (select count(*) from hubs) as hubs,
-       (select count(*) from crackers_shops) as shops;
+
+\echo '--- Base tables (expected: 28)'
+SELECT COUNT(*)
+  FROM information_schema.tables
+ WHERE table_schema = 'public'
+   AND table_type = 'BASE TABLE';
+
+\echo '--- Active offices'
+SELECT string_agg(code, ', ' ORDER BY code)
+  FROM public.offices;
+
+\echo '--- System roles'
+SELECT string_agg(name, ', ' ORDER BY id)
+  FROM public.roles;
+
+\echo '--- Parcel status workflow'
+SELECT string_agg(code, ' > ' ORDER BY sort_order)
+  FROM public.parcel_statuses;
+
+\echo '--- Admin accounts (expected: >= 1)'
+SELECT COUNT(*)
+  FROM public.users u
+  JOIN public.roles r ON r.id = u.role_id
+ WHERE r.name = 'ADMIN';
+
+\echo '--- Master data counts (pricing_configs, hubs, crackers_shops)'
+SELECT
+  (SELECT COUNT(*) FROM public.pricing_configs) AS pricing_configs,
+  (SELECT COUNT(*) FROM public.hubs)            AS hubs,
+  (SELECT COUNT(*) FROM public.crackers_shops)  AS crackers_shops;

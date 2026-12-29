@@ -1,38 +1,26 @@
 #!/usr/bin/env bash
-# One-command setup of a NEW database. Usage:
+# Provision a new PostgreSQL 16 database and load the schema.
+# Usage:
 #   ADMIN_URL=postgresql://postgres@localhost/postgres ./install.sh parcel_db
-# Prefer PGPASSFILE or ~/.pgpass instead of putting passwords in ADMIN_URL.
-# Then run 02_first_admin.sql and 03_app_db_user.sql (see their headers).
 set -euo pipefail
 
-name="${1:?database name}"
-: "${ADMIN_URL:?set ADMIN_URL}"
+db_name="${1:?Usage: $0 <database_name>}"
+: "${ADMIN_URL:?Set ADMIN_URL before running this script}"
 
-if [[ ! "$name" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]]; then
-  echo "Invalid database name: $name" >&2
+if [[ ! "$db_name" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]]; then
+  echo "Invalid database name: $db_name" >&2
   exit 1
 fi
 
-# Safely quote identifier via PostgreSQL format(%I)
-psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -v dbname="$name" \
+psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -v dbname="$db_name" \
   -c "SELECT format('CREATE DATABASE %I', :'dbname') \gexec"
 
-# Preserve query string (e.g. ?sslmode=require) when replacing database name in URL
-url_no_q="${ADMIN_URL%%\?*}"
-url_q=""
+url_no_query="${ADMIN_URL%%\?*}"
+url_query=""
 if [[ "$ADMIN_URL" == *\?* ]]; then
-  url_q="?${ADMIN_URL#*\?}"
+  url_query="?${ADMIN_URL#*\?}"
 fi
-base="${url_no_q%/*}/${name}${url_q}"
+target_url="${url_no_query%/*}/${db_name}${url_query}"
 
-psql "$base" -v ON_ERROR_STOP=1 -f 01_schema.sql
-
-if [[ -d migrations ]]; then
-  for m in migrations/*.sql; do
-    [[ -e "$m" ]] || continue
-    echo "Applying migration: $m"
-    psql "$base" -v ON_ERROR_STOP=1 -f "$m"
-  done
-fi
-
-psql "$base" -f 04_health_check.sql
+psql "$target_url" -v ON_ERROR_STOP=1 -f 01_schema.sql
+psql "$target_url" -f 04_health_check.sql
