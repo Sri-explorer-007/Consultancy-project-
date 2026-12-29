@@ -56,3 +56,5 @@ backend/.venv/
 backend/.env
 *.db
 android/.kotlin/
+android/build/
+android/.gradle/
