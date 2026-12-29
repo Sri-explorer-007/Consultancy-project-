@@ -8,7 +8,7 @@ import qrcode
 from fastapi import HTTPException
 from reportlab.graphics.shapes import Drawing, Line, Rect
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
@@ -388,7 +388,7 @@ def _build_qr_image(payload: str, size_mm: float = 24.0) -> RLImage:
     qr.make(fit=True)
     pil_img = qr.make_image(fill_color="#0B1D3A", back_color="white")
     buf = io.BytesIO()
-    pil_img.save(buf, format="PNG")
+    pil_img.save(buf)
     buf.seek(0)
     return RLImage(buf, width=size_mm * mm, height=size_mm * mm)
 
